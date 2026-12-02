@@ -145,6 +145,8 @@
   .ph-insert:hover { border-color: var(--accent); background: rgba(217,160,91,0.08); }
   .ph-insert.auto { color: #7fae8a; }
   .ph-insert.auto:hover { border-color: #7fae8a; background: rgba(127,174,138,0.08); }
+  .ph-insert.used { color: var(--text); }
+  .ph-insert.used:hover { border-color: var(--text-dim); background: var(--panel-light); }
   .ph-group .empty-note { font-size: 11px; color: var(--text-dim); }
   @media (max-width: 760px) {
     html, body { height: auto; }
@@ -806,9 +808,34 @@ function renderEditForm() {
 }
 
 const AUTO_PLACEHOLDERS = ['Datum', 'Datum+7', 'Datum+14', 'Werktag+3', 'Werktag+5', 'Uhrzeit', 'Wochentag'];
+const MAX_USED_PLACEHOLDERS = 15;
+// Platzhalter aus allen Bausteinen, ohne globale und automatische; sortiert nach Anzahl der Bausteine, die sie verwenden
+function usedPlaceholders() {
+  const globals = new Set(state.globalPlaceholders.map(p => p.key));
+  const map = new Map();
+  state.snippets.forEach(sn => {
+    parsePlaceholders(sn.body).forEach(ph => {
+      if (globals.has(ph.name) || dynamicValue(ph.name) !== null) return;
+      if (!map.has(ph.name)) map.set(ph.name, { name: ph.name, options: [], count: 0 });
+      const e = map.get(ph.name);
+      e.count++;
+      ph.options.forEach(o => { if (!e.options.includes(o)) e.options.push(o); });
+    });
+  });
+  return [...map.values()]
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'de'))
+    .slice(0, MAX_USED_PLACEHOLDERS);
+}
+
 function placeholderToolbar() {
   const globals = state.globalPlaceholders.map(p => p.key).filter(Boolean);
-  const btn = (key, cls, title) => `<button type="button" class="ph-insert ${cls}" data-insert="${escHtml(key)}" title="${escHtml(title)}">{${escHtml(key)}}</button>`;
+  const btn = (key, cls, title, label) => `<button type="button" class="ph-insert ${cls}" data-insert="${escHtml(key)}" title="${escHtml(title)}">{${escHtml(label || key)}}</button>`;
+  const used = usedPlaceholders();
+  const usedBtns = used.length
+    ? used.map(u => u.options.length
+        ? btn(u.name + '|' + u.options.join('|'), 'used', `Auswahlliste: ${u.options.join(', ')} · in ${u.count} Baustein(en)`, u.name + '|…')
+        : btn(u.name, 'used', `In ${u.count} Baustein(en) verwendet`)).join('')
+    : '<span class="empty-note">Noch keine weiteren Platzhalter in anderen Bausteinen.</span>';
   const globalBtns = globals.length
     ? globals.map(k => btn(k, '', getGlobalValue(k) ? `Aktueller Wert: ${getGlobalValue(k)}` : 'Noch kein Wert hinterlegt (⚙)')).join('')
     : '<span class="empty-note">Keine angelegt – unter ⚙ hinzufügen.</span>';
@@ -816,6 +843,7 @@ function placeholderToolbar() {
   return `<div class="ph-toolbar">
       <div class="ph-group"><span class="ph-group-label">Global</span>${globalBtns}</div>
       <div class="ph-group"><span class="ph-group-label">Datum</span>${autoBtns}</div>
+      <div class="ph-group"><span class="ph-group-label">Verwendet</span>${usedBtns}</div>
     </div>`;
 }
 
