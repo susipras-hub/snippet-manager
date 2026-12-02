@@ -138,6 +138,14 @@
   .cat-hint { font-size: 10px; color: var(--text-dim); margin-top: 7px; }
   .hint code { font-family: var(--mono); color: var(--accent); }
   button.fav-btn.on { color: var(--accent); border-color: var(--accent-dim); }
+  .ph-toolbar { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .ph-group { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+  .ph-group-label { font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-dim); min-width: 62px; }
+  .ph-insert { font-family: var(--mono); font-size: 11px; padding: 3px 8px; border-radius: 100px; border: 1px solid var(--border); background: transparent; color: var(--accent); cursor: pointer; transition: all 0.12s; }
+  .ph-insert:hover { border-color: var(--accent); background: rgba(217,160,91,0.08); }
+  .ph-insert.auto { color: #7fae8a; }
+  .ph-insert.auto:hover { border-color: #7fae8a; background: rgba(127,174,138,0.08); }
+  .ph-group .empty-note { font-size: 11px; color: var(--text-dim); }
   @media (max-width: 760px) {
     html, body { height: auto; }
     .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; min-height: 100vh; }
@@ -763,7 +771,7 @@ function renderEditForm() {
   titleEl.textContent = isNew ? 'Neuer Textbaustein' : 'Bearbeiten';
   actionsEl.innerHTML = '';
   const catOptions = state.categories.map(c => `<option value="${escHtml(c)}" ${c===snippet.category?'selected':''}>${escHtml(c)}</option>`).join('');
-  bodyEl.innerHTML = `<div class="row"><div class="field"><label>Titel</label><input type="text" id="fTitle" value="${escHtml(snippet.title)}" placeholder="z.B. Begrüßung – Ticket Eingang"></div><div class="field"><label>Kategorie</label><select id="fCategory">${catOptions||'<option value="">– Keine Kategorien –</option>'}</select></div></div><div class="field"><label>Text</label><textarea id="fBody" placeholder="Hallo {Name}, ...">${escHtml(snippet.body)}</textarea><div class="hint">Platzhalter: <code>{Name}</code> Freitext · <code>{Anrede|Herr|Frau}</code> Auswahlliste · <code>{Datum}</code>, <code>{Datum+14}</code>, <code>{Werktag+5}</code>, <code>{Uhrzeit}</code>, <code>{Wochentag}</code> werden automatisch befüllt.<br>Globale Platzhalter (z.B. <code>{Agentname}</code>) werden vorausgefüllt. <kbd>Strg</kbd>+<kbd>Enter</kbd> speichert.</div></div><div class="actions"><button class="primary" id="saveBtn">Speichern</button><button class="secondary" id="cancelBtn">Abbrechen</button></div>`;
+  bodyEl.innerHTML = `<div class="row"><div class="field"><label>Titel</label><input type="text" id="fTitle" value="${escHtml(snippet.title)}" placeholder="z.B. Begrüßung – Ticket Eingang"></div><div class="field"><label>Kategorie</label><select id="fCategory">${catOptions||'<option value="">– Keine Kategorien –</option>'}</select></div></div><div class="field"><label>Text</label><textarea id="fBody" placeholder="Hallo {Name}, ...">${escHtml(snippet.body)}</textarea>${placeholderToolbar()}<div class="hint">Platzhalter: <code>{Name}</code> Freitext · <code>{Anrede|Herr|Frau}</code> Auswahlliste · <code>{Datum}</code>, <code>{Datum+14}</code>, <code>{Werktag+5}</code>, <code>{Uhrzeit}</code>, <code>{Wochentag}</code> werden automatisch befüllt.<br>Globale Platzhalter (z.B. <code>{Agentname}</code>) werden vorausgefüllt. <kbd>Strg</kbd>+<kbd>Enter</kbd> speichert.</div></div><div class="actions"><button class="primary" id="saveBtn">Speichern</button><button class="secondary" id="cancelBtn">Abbrechen</button></div>`;
   $('saveBtn').addEventListener('click', () => {
     const title = $('fTitle').value.trim();
     const category = $('fCategory').value;
@@ -774,9 +782,41 @@ function renderEditForm() {
     save(); mode = 'view'; render();
   });
   $('cancelBtn').addEventListener('click', () => { if (isNew) selectedId = null; mode = 'view'; render(); });
+  // Platzhalter-Schaltflächen: Einfügen an der Cursorposition im Textfeld
+  const bodyInput = $('fBody');
+  let cursorSet = false;  // erst nach Klick/Eingabe im Textfeld gilt die Cursorposition, sonst wird am Ende eingefügt
+  ['focus', 'click', 'keyup', 'select'].forEach(ev => bodyInput.addEventListener(ev, () => { cursorSet = true; }));
+  bodyEl.querySelectorAll('.ph-insert').forEach(btn => {
+    btn.addEventListener('mousedown', e => e.preventDefault());  // Fokus und Auswahl im Textfeld behalten
+    btn.addEventListener('click', () => {
+      const token = '{' + btn.dataset.insert + '}';
+      if (!cursorSet) { bodyInput.selectionStart = bodyInput.selectionEnd = bodyInput.value.length; }
+      bodyInput.focus();
+      cursorSet = true;
+      // execCommand erhält die Rückgängig-Funktion (Strg+Z); Fallback für Browser ohne Unterstützung
+      let ok = false;
+      try { ok = document.execCommand('insertText', false, token); } catch(e) {}
+      if (!ok) bodyInput.setRangeText(token, bodyInput.selectionStart, bodyInput.selectionEnd, 'end');
+    });
+  });
+
   const titleInput = $('fTitle');
   titleInput.focus();
   if (!isNew) titleInput.select();
+}
+
+const AUTO_PLACEHOLDERS = ['Datum', 'Datum+7', 'Datum+14', 'Werktag+3', 'Werktag+5', 'Uhrzeit', 'Wochentag'];
+function placeholderToolbar() {
+  const globals = state.globalPlaceholders.map(p => p.key).filter(Boolean);
+  const btn = (key, cls, title) => `<button type="button" class="ph-insert ${cls}" data-insert="${escHtml(key)}" title="${escHtml(title)}">{${escHtml(key)}}</button>`;
+  const globalBtns = globals.length
+    ? globals.map(k => btn(k, '', getGlobalValue(k) ? `Aktueller Wert: ${getGlobalValue(k)}` : 'Noch kein Wert hinterlegt (⚙)')).join('')
+    : '<span class="empty-note">Keine angelegt – unter ⚙ hinzufügen.</span>';
+  const autoBtns = AUTO_PLACEHOLDERS.map(k => btn(k, 'auto', `Ergibt heute: ${dynamicValue(k)}`)).join('');
+  return `<div class="ph-toolbar">
+      <div class="ph-group"><span class="ph-group-label">Global</span>${globalBtns}</div>
+      <div class="ph-group"><span class="ph-group-label">Datum</span>${autoBtns}</div>
+    </div>`;
 }
 
 function render() { renderCatChips(); renderSnippetList(); renderMain(); renderBackupBanner(); }
