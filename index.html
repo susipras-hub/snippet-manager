@@ -152,6 +152,10 @@
   .ph-insert.custom:hover { border-color: #8fb3d9; background: rgba(143,179,217,0.08); }
   .ph-new { font-family: var(--sans); font-size: 11px; padding: 3px 9px; border-radius: 100px; border: 1px dashed var(--border); background: transparent; color: var(--text-dim); cursor: pointer; }
   .ph-new:hover { border-color: var(--accent); color: var(--accent); }
+  .ph-pair { display: inline-flex; }
+  .ph-pair .ph-insert { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: none; }
+  .ph-adopt { font-size: 11px; line-height: 1; padding: 3px 7px; border: 1px solid var(--border); border-radius: 0 100px 100px 0; background: transparent; color: var(--text-dim); cursor: pointer; }
+  .ph-adopt:hover { border-color: #8fb3d9; color: #8fb3d9; background: rgba(143,179,217,0.08); }
   .sp-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
   .sp-row input { flex: 1; font-family: var(--mono); font-size: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 5px; color: #8fb3d9; padding: 7px 10px; }
   .sp-row input:focus, #newSpInput:focus { outline: none; border-color: var(--accent-dim); }
@@ -622,19 +626,34 @@ function importData(data) {
     save();
     alert(`Import abgeschlossen: ${data.snippets.length} Bausteine übernommen.`);
   } else {
-    let added = 0, skipped = 0;
+    let added = 0, skipped = 0, adjusted = 0;
+    // Eigene Platzhalter haben Vorrang: Auswahl-Platzhalter gleichen Namens in fremden Bausteinen
+    // erhalten die eigenen Optionen statt der fremden.
+    const own = new Map(state.savedPlaceholders.map(p => [p.name, p]));
+    const adoptOwn = body => body.replace(/\{([^}]+)\}/g, (m, inner) => {
+      const p = own.get(phName(inner));
+      if (!p || !inner.includes('|')) return m;
+      const mine = '{' + phSyntax(p) + '}';
+      if (mine !== m) adjusted++;
+      return mine;
+    });
     data.categories.forEach(c => { if (!state.categories.includes(c)) state.categories.push(c); });
     data.snippets.forEach(sn => {
-      const duplicate = state.snippets.some(x => x.id === sn.id || (x.title === sn.title && x.body === sn.body));
-      if (duplicate) { skipped++; return; }
-      state.snippets.push({ ...sn });
+      const before = adjusted;
+      const body = adoptOwn(sn.body);
+      const duplicate = state.snippets.some(x => x.id === sn.id || (x.title === sn.title && (x.body === sn.body || x.body === body)));
+      if (duplicate) { adjusted = before; skipped++; return; }
+      state.snippets.push({ ...sn, body });
       added++;
     });
-    data.globalPlaceholders.forEach(p => { if (!state.globalPlaceholders.some(q => q.key === p.key)) state.globalPlaceholders.push({ ...p }); });
-    if (!data.hasNoSavedPlaceholders) data.savedPlaceholders.forEach(p => { if (!state.savedPlaceholders.some(q => q.name === p.name)) state.savedPlaceholders.push({ name: p.name, options: [...p.options] }); });
+    // Fremde Platzhalter nur übernehmen, wenn der Name bei dir noch nicht vergeben ist
+    const taken = name => state.globalPlaceholders.some(q => q.key === name) || state.savedPlaceholders.some(q => q.name === name) || dynamicValue(name) !== null;
+    data.globalPlaceholders.forEach(p => { if (!taken(p.key)) state.globalPlaceholders.push({ ...p }); });
+    if (!data.hasNoSavedPlaceholders) data.savedPlaceholders.forEach(p => { if (!taken(p.name)) state.savedPlaceholders.push({ name: p.name, options: [...p.options] }); });
     state = normalizeState(state);
     save();
-    alert(`Import abgeschlossen: ${added} Bausteine übernommen, ${skipped} bereits vorhanden.`);
+    alert(`Import abgeschlossen: ${added} Bausteine übernommen, ${skipped} bereits vorhanden.`
+      + (adjusted ? `\n${adjusted} Auswahl-Platzhalter wurden an deine eigenen Platzhalter angepasst.` : ''));
   }
   if (!state.snippets.some(s => s.id === selectedId)) { selectedId = null; mode = 'view'; }
   if (activeCategory && !state.categories.includes(activeCategory)) activeCategory = null;
@@ -882,8 +901,16 @@ function renderEditForm() {
   }
   function bindToolbar() {
     const wrap = $('phToolbarWrap');
-    wrap.querySelectorAll('.ph-insert, .ph-new').forEach(btn => btn.addEventListener('mousedown', e => e.preventDefault()));  // Fokus und Auswahl im Textfeld behalten
+    wrap.querySelectorAll('.ph-insert, .ph-new, .ph-adopt').forEach(btn => btn.addEventListener('mousedown', e => e.preventDefault()));  // Fokus und Auswahl im Textfeld behalten
     wrap.querySelectorAll('.ph-insert').forEach(btn => btn.addEventListener('click', () => insertToken('{' + btn.dataset.insert + '}')));
+    const refresh = () => { wrap.innerHTML = placeholderToolbar(); bindToolbar(); };
+    wrap.querySelectorAll('.ph-adopt').forEach(btn => btn.addEventListener('click', () => {
+      const p = parsePhSyntax(btn.dataset.adopt);
+      const err = customPhError(p, state.savedPlaceholders.map(x => x.name));
+      if (err) { alert(err); return; }
+      state.savedPlaceholders.push(p);
+      save(); refresh();
+    }));
     wrap.querySelector('.ph-new').addEventListener('click', () => {
       const input = prompt('Neuer Platzhalter – Name eingeben.\nFür eine Auswahlliste die Optionen mit | trennen, z.B. Anrede|Sehr geehrte Frau|Sehr geehrter Herr');
       if (input === null || !input.trim()) return;
@@ -893,8 +920,7 @@ function renderEditForm() {
       state.savedPlaceholders.push(p);
       save();
       // nur die Leiste neu aufbauen, damit Text und Cursor im Formular erhalten bleiben
-      wrap.innerHTML = placeholderToolbar();
-      bindToolbar();
+      refresh();
       insertToken('{' + phSyntax(p) + '}');
     });
   }
@@ -930,9 +956,13 @@ function placeholderToolbar() {
   const btn = (key, cls, title, label) => `<button type="button" class="ph-insert ${cls}" data-insert="${escHtml(key)}" title="${escHtml(title)}">{${escHtml(label || key)}}</button>`;
   const used = usedPlaceholders();
   const usedBtns = used.length
-    ? used.map(u => u.options.length
-        ? btn(u.name + '|' + u.options.join('|'), 'used', `Auswahlliste: ${u.options.join(', ')} · in ${u.count} Baustein(en)`, u.name + '|…')
-        : btn(u.name, 'used', `In ${u.count} Baustein(en) verwendet`)).join('')
+    ? used.map(u => {
+        const syntax = phSyntax(u);
+        const insertBtn = u.options.length
+          ? btn(syntax, 'used', `Auswahlliste: ${u.options.join(', ')} · in ${u.count} Baustein(en)`, u.name + '|…')
+          : btn(u.name, 'used', `In ${u.count} Baustein(en) verwendet`);
+        return `<span class="ph-pair">${insertBtn}<button type="button" class="ph-adopt" data-adopt="${escHtml(syntax)}" title="In „Eigene“ übernehmen">+</button></span>`;
+      }).join('')
     : '<span class="empty-note">Noch keine weiteren Platzhalter in anderen Bausteinen.</span>';
   const globalBtns = globals.length
     ? globals.map(k => btn(k, '', getGlobalValue(k) ? `Aktueller Wert: ${getGlobalValue(k)}` : 'Noch kein Wert hinterlegt (⚙)')).join('')
