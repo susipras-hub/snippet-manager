@@ -122,6 +122,22 @@
   .backup-banner .bb-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .backup-banner button { padding: 6px 10px; font-size: 12px; }
   .last-export { font-size: 11px; color: var(--text-dim); margin-top: 8px; }
+  .snippet-item { display: flex; align-items: flex-start; gap: 8px; }
+  .snippet-item .si-text { flex: 1; min-width: 0; }
+  .fav-toggle { background: none; border: none; color: var(--text-dim); cursor: pointer; font-size: 15px; padding: 0 2px; line-height: 1.1; opacity: 0.35; }
+  .snippet-item:hover .fav-toggle { opacity: 0.8; }
+  .fav-toggle.on { color: var(--accent); opacity: 1; }
+  .sort-row { margin-top: 8px; }
+  .sort-row select { width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text-dim); padding: 5px 8px; font-size: 12px; font-family: var(--sans); cursor: pointer; }
+  .sort-row select:focus { outline: none; border-color: var(--accent-dim); }
+  .ph-row select { flex: 1; background: var(--bg); border: 1px solid var(--border); border-radius: 5px; color: var(--text); padding: 7px 10px; font-size: 12px; font-family: var(--sans); cursor: pointer; }
+  .ph-row select:focus { outline: none; border-color: var(--accent-dim); }
+  .ph-row select.missing { border-color: #d97373; background: rgba(217,115,115,0.06); }
+  .ph-row .auto { border-color: rgba(127,174,138,0.55); background: rgba(127,174,138,0.05); }
+  .ph-row .prefilled-tag.auto-tag { color: #7fae8a; }
+  .cat-hint { font-size: 10px; color: var(--text-dim); margin-top: 7px; }
+  .hint code { font-family: var(--mono); color: var(--accent); }
+  button.fav-btn.on { color: var(--accent); border-color: var(--accent-dim); }
   @media (max-width: 760px) {
     html, body { height: auto; }
     .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; min-height: 100vh; }
@@ -196,9 +212,18 @@
         <button class="cat-add-btn" id="addCatBtn">+</button>
       </div>
       <div class="cat-chips" id="catChips"></div>
+      <div class="cat-hint">Doppelklick auf eine Kategorie benennt sie um.</div>
     </div>
     <div class="search-box">
       <input type="text" id="searchInput" placeholder="Suchen… (Strg+K)">
+      <div class="sort-row">
+        <select id="sortSelect" title="Sortierung (Favoriten stehen immer oben)">
+          <option value="manual">Sortierung: Angelegt</option>
+          <option value="recent">Sortierung: Zuletzt verwendet</option>
+          <option value="frequent">Sortierung: Häufig verwendet</option>
+          <option value="alpha">Sortierung: Alphabetisch</option>
+        </select>
+      </div>
     </div>
     <div class="snippet-list" id="snippetList"></div>
     <button class="new-btn" id="newSnippetBtn">+ Neuer Textbaustein</button>
@@ -243,7 +268,45 @@ const seedGlobalPh = [
 // ---------- Hilfsfunktionen ----------
 function uid() { return 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 function escHtml(str) { return String(str).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-function extractPlaceholders(text) { const m = text.match(/\{([^}]+)\}/g) || []; return [...new Set(m.map(x => x.slice(1,-1)))]; }
+// Liefert die Platzhalter eines Textes als [{ name, options }].
+// {Name} = Freitext, {Anrede|Herr|Frau} = Auswahlliste
+function parsePlaceholders(text) {
+  const map = new Map();
+  (text.match(/\{([^}]+)\}/g) || []).forEach(raw => {
+    const parts = raw.slice(1, -1).split('|').map(x => x.trim());
+    const name = parts[0];
+    if (!name) return;
+    if (!map.has(name)) map.set(name, { name, options: [] });
+    const ph = map.get(name);
+    parts.slice(1).filter(Boolean).forEach(o => { if (!ph.options.includes(o)) ph.options.push(o); });
+  });
+  return [...map.values()];
+}
+function phName(inner) { return inner.split('|')[0].trim(); }
+
+// Automatisch befüllte Platzhalter: {Datum}, {Datum+14}, {Datum-3}, {Werktag+5}, {Uhrzeit}, {Wochentag}
+function dynamicValue(name) {
+  const now = new Date();
+  const fmt = d => d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const lower = name.toLowerCase();
+  if (lower === 'uhrzeit') return now.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  if (lower === 'wochentag') return now.toLocaleDateString('de-DE', { weekday: 'long' });
+  let m = name.match(/^datum(?:\s*([+-])\s*(\d{1,4}))?$/i);
+  if (m) {
+    const d = new Date(now);
+    if (m[1]) d.setDate(d.getDate() + (m[1] === '+' ? 1 : -1) * parseInt(m[2], 10));
+    return fmt(d);
+  }
+  m = name.match(/^werktag\s*([+-])\s*(\d{1,4})$/i);
+  if (m) {
+    // zählt nur Montag bis Freitag, Feiertage werden nicht berücksichtigt
+    const d = new Date(now), step = m[1] === '+' ? 1 : -1;
+    let n = parseInt(m[2], 10);
+    while (n > 0) { d.setDate(d.getDate() + step); const wd = d.getDay(); if (wd !== 0 && wd !== 6) n--; }
+    return fmt(d);
+  }
+  return null;
+}
 function getGlobalValue(key) { const g = state.globalPlaceholders.find(p => p.key === key); return g ? g.value : ''; }
 function cleanKey(key) { return String(key).trim().replace(/^\{+|\}+$/g, '').trim(); }
 
@@ -259,7 +322,9 @@ function normalizeState(raw) {
       let id = typeof x.id === 'string' && x.id ? x.id : uid();
       while (ids.has(id)) id = uid();
       ids.add(id);
-      return { id, title: x.title, category: typeof x.category === 'string' ? x.category.trim() : '', body: x.body };
+      const sn = { id, title: x.title, category: typeof x.category === 'string' ? x.category.trim() : '', body: x.body };
+      if (x.favorite === true) sn.favorite = true;
+      return sn;
     });
   // Bausteine ohne gültige Kategorie (z. B. durch früheren Löschfehler) sichtbar machen
   snippets.forEach(sn => {
@@ -323,13 +388,46 @@ function renderLastExportInfo() {
     : 'In diesem Browser wurde noch kein Export angelegt.';
 }
 
+// ---------- Nutzung & Sortierung ----------
+// Nutzungsdaten liegen getrennt vom Bestand, werden nicht exportiert und lösen keine Backup-Erinnerung aus.
+const USAGE_KEY = 'quickreply_v3_usage';
+let usage = {};
+function loadUsage() { try { usage = JSON.parse(localStorage.getItem(USAGE_KEY)) || {}; } catch(e) { usage = {}; } }
+function recordUsage(id) {
+  const u = usage[id] || { count: 0, last: 0 };
+  u.count++; u.last = Date.now(); usage[id] = u;
+  try { localStorage.setItem(USAGE_KEY, JSON.stringify(usage)); } catch(e) {}
+}
+const SORT_MODES = ['manual', 'recent', 'frequent', 'alpha'];
+function sortMode() { return SORT_MODES.includes(meta.sort) ? meta.sort : 'manual'; }
+
 function filteredSnippets() {
   const term = searchTerm.toLowerCase();
-  return state.snippets.filter(s => {
-    const matchCat = !activeCategory || s.category === activeCategory;
-    const matchSearch = !term || s.title.toLowerCase().includes(term) || s.body.toLowerCase().includes(term) || (s.category||'').toLowerCase().includes(term);
-    return matchCat && matchSearch;
+  const list = state.snippets
+    .map((s, i) => ({ s, i }))
+    .filter(({ s }) => {
+      const matchCat = !activeCategory || s.category === activeCategory;
+      const matchSearch = !term || s.title.toLowerCase().includes(term) || s.body.toLowerCase().includes(term) || (s.category||'').toLowerCase().includes(term);
+      return matchCat && matchSearch;
+    });
+  const sm = sortMode();
+  list.sort((a, b) => {
+    const fav = (b.s.favorite ? 1 : 0) - (a.s.favorite ? 1 : 0);
+    if (fav) return fav;
+    const ua = usage[a.s.id] || {}, ub = usage[b.s.id] || {};
+    if (sm === 'recent') return (ub.last || 0) - (ua.last || 0) || a.i - b.i;
+    if (sm === 'frequent') return (ub.count || 0) - (ua.count || 0) || a.i - b.i;
+    if (sm === 'alpha') return a.s.title.localeCompare(b.s.title, 'de') || a.i - b.i;
+    return a.i - b.i;
   });
+  return list.map(x => x.s);
+}
+function toggleFavorite(id) {
+  const sn = state.snippets.find(s => s.id === id);
+  if (!sn) return;
+  if (sn.favorite) delete sn.favorite; else sn.favorite = true;
+  save(); renderSnippetList();
+  if (id === selectedId && mode === 'view') renderMain();
 }
 
 function legacyCopy(text) {
@@ -373,7 +471,7 @@ overlay.addEventListener('click', e => { if (e.target === overlay) closeSettings
 $('saveSettings').addEventListener('click', () => {
   const cleaned = gphDraft.map(p => ({ key: cleanKey(p.key), value: p.value.trim() })).filter(p => p.key || p.value);
   if (cleaned.some(p => !p.key)) { alert('Jeder Platzhalter braucht einen Namen.'); return; }
-  if (cleaned.some(p => /[{}]/.test(p.key))) { alert('Platzhalter-Namen dürfen keine geschweiften Klammern enthalten.'); return; }
+  if (cleaned.some(p => /[{}|]/.test(p.key))) { alert('Platzhalter-Namen dürfen weder geschweifte Klammern noch | enthalten.'); return; }
   const dup = cleaned.find((p, i) => cleaned.findIndex(q => q.key === p.key) !== i);
   if (dup) { alert(`Der Platzhalter "${dup.key}" ist doppelt vorhanden.`); return; }
   state.globalPlaceholders = cleaned;
@@ -383,7 +481,7 @@ $('addGphBtn').addEventListener('click', () => {
   const nameEl = $('newGphName'), valueEl = $('newGphValue');
   const key = cleanKey(nameEl.value);
   if (!key) { alert('Bitte einen Namen eingeben.'); return; }
-  if (/[{}]/.test(key)) { alert('Der Name darf keine geschweiften Klammern enthalten.'); return; }
+  if (/[{}|]/.test(key)) { alert('Der Name darf weder geschweifte Klammern noch | enthalten.'); return; }
   if (gphDraft.find(p => cleanKey(p.key) === key)) { alert('Platzhalter existiert bereits.'); return; }
   gphDraft.push({ key, value: valueEl.value.trim() });
   nameEl.value = ''; valueEl.value = ''; nameEl.focus();
@@ -456,16 +554,35 @@ function importData(data) {
 function renderCatChips() {
   const el = $('catChips');
   const allChip = `<span class="cat-chip ${activeCategory===null?'active':''}" data-cat="">Alle</span>`;
-  const chips = state.categories.map(c => `<span class="cat-chip ${activeCategory===c?'active':''}" data-cat="${escHtml(c)}">${escHtml(c)}<span class="del" data-del="${escHtml(c)}" title="Kategorie löschen"> ×</span></span>`).join('');
+  const chips = state.categories.map(c => `<span class="cat-chip ${activeCategory===c?'active':''}" data-cat="${escHtml(c)}" title="Doppelklick: umbenennen">${escHtml(c)}<span class="del" data-del="${escHtml(c)}" title="Kategorie löschen"> ×</span></span>`).join('');
   el.innerHTML = allChip + chips;
   el.querySelectorAll('.cat-chip').forEach(chip => {
     chip.addEventListener('click', e => {
       if (e.target.classList.contains('del')) { deleteCategory(e.target.dataset.del); return; }
       activeCategory = chip.dataset.cat || null;
-      renderCatChips(); renderSnippetList();
+      // Klassen direkt umschalten statt neu aufzubauen, damit ein Doppelklick (Umbenennen) erkannt wird
+      el.querySelectorAll('.cat-chip').forEach(c => c.classList.toggle('active', (c.dataset.cat || null) === activeCategory));
+      renderSnippetList();
     });
   });
 }
+function renameCategory(oldName) {
+  const input = prompt(`Neuer Name für die Kategorie "${oldName}":`, oldName);
+  if (input === null) return;
+  const name = input.trim();
+  if (!name || name === oldName) return;
+  if (state.categories.includes(name)) { alert(`Die Kategorie "${name}" existiert bereits.`); return; }
+  state.categories = state.categories.map(c => c === oldName ? name : c);
+  state.snippets.forEach(s => { if (s.category === oldName) s.category = name; });
+  if (activeCategory === oldName) activeCategory = name;
+  save(); render();
+}
+$('catChips').addEventListener('dblclick', e => {
+  const chip = e.target.closest('.cat-chip');
+  if (!chip || !chip.dataset.cat || e.target.classList.contains('del')) return;
+  window.getSelection && window.getSelection().removeAllRanges();
+  renameCategory(chip.dataset.cat);
+});
 function deleteCategory(cat) {
   const remaining = state.categories.filter(c => c !== cat);
   const affected = state.snippets.filter(s => s.category === cat);
@@ -489,9 +606,15 @@ function renderSnippetList() {
   const el = $('snippetList');
   const list = filteredSnippets();
   if (list.length === 0) { el.innerHTML = `<div class="empty-list">Keine Textbausteine gefunden.</div>`; return; }
-  el.innerHTML = list.map(s => `<div class="snippet-item ${s.id===selectedId?'selected':''}" data-id="${escHtml(s.id)}"><div class="title">${escHtml(s.title)}</div><div class="meta">${escHtml(s.category||'Allgemein')}</div></div>`).join('');
+  el.innerHTML = list.map(s => {
+    const count = (usage[s.id] || {}).count || 0;
+    return `<div class="snippet-item ${s.id===selectedId?'selected':''}" data-id="${escHtml(s.id)}"><div class="si-text"><div class="title">${escHtml(s.title)}</div><div class="meta">${escHtml(s.category||'Allgemein')}${count ? ` · ${count}× verwendet` : ''}</div></div><button class="fav-toggle ${s.favorite?'on':''}" data-fav="${escHtml(s.id)}" title="${s.favorite?'Favorit entfernen':'Als Favorit markieren'}">${s.favorite?'★':'☆'}</button></div>`;
+  }).join('');
   el.querySelectorAll('.snippet-item').forEach(item => {
-    item.addEventListener('click', () => { selectedId = item.dataset.id; mode = 'view'; renderSnippetList(); renderMain(); });
+    item.addEventListener('click', e => {
+      if (e.target.closest('.fav-toggle')) { e.stopPropagation(); toggleFavorite(item.dataset.id); return; }
+      selectedId = item.dataset.id; mode = 'view'; renderSnippetList(); renderMain();
+    });
   });
 }
 function moveSelection(dir) {
@@ -530,14 +653,28 @@ function renderMain() {
     return;
   }
   titleEl.textContent = snippet.title;
-  actionsEl.innerHTML = `<button class="secondary" id="dupBtn">Duplizieren</button><button class="secondary" id="editBtn">Bearbeiten</button><button class="danger" id="deleteBtn">Löschen</button>`;
-  const placeholders = extractPlaceholders(snippet.body);
-  const phRows = placeholders.map(p => {
+  actionsEl.innerHTML = `<button class="secondary fav-btn ${snippet.favorite?'on':''}" id="favBtn" title="Favoriten stehen oben in der Liste">${snippet.favorite?'★ Favorit':'☆ Favorit'}</button><button class="secondary" id="dupBtn">Duplizieren</button><button class="secondary" id="editBtn">Bearbeiten</button><button class="danger" id="deleteBtn">Löschen</button>`;
+  const placeholders = parsePlaceholders(snippet.body);
+  const phRows = placeholders.map(ph => {
+    const p = ph.name;
     const globalVal = getGlobalValue(p);
+    const autoVal = dynamicValue(p);
     const hasSession = Object.prototype.hasOwnProperty.call(sessionValues, p);
-    const val = hasSession ? sessionValues[p] : globalVal;
-    const isGlobal = !hasSession && !!globalVal;
-    return `<div class="ph-row"><span class="ph-label">{${escHtml(p)}}</span><input type="text" data-ph="${escHtml(p)}" value="${escHtml(val)}" placeholder="${escHtml(p)} eingeben…" class="${isGlobal?'prefilled':''}">${isGlobal ? '<span class="prefilled-tag">global</span>' : ''}</div>`;
+    let val = '', source = '';
+    if (hasSession) val = sessionValues[p];
+    else if (globalVal) { val = globalVal; source = 'global'; }
+    else if (autoVal) { val = autoVal; source = 'auto'; }
+    const cls = source === 'global' ? 'prefilled' : source === 'auto' ? 'auto' : '';
+    const tag = source === 'global' ? '<span class="prefilled-tag">global</span>' : source === 'auto' ? '<span class="prefilled-tag auto-tag">auto</span>' : '';
+    let field;
+    if (ph.options.length) {
+      const opts = ph.options.map(o => `<option value="${escHtml(o)}" ${o===val?'selected':''}>${escHtml(o)}</option>`);
+      if (val && !ph.options.includes(val)) opts.unshift(`<option value="${escHtml(val)}" selected>${escHtml(val)}</option>`);
+      field = `<select data-ph="${escHtml(p)}" class="${cls}"><option value="">– bitte wählen –</option>${opts.join('')}</select>`;
+    } else {
+      field = `<input type="text" data-ph="${escHtml(p)}" value="${escHtml(val)}" placeholder="${escHtml(p)} eingeben…" class="${cls}">`;
+    }
+    return `<div class="ph-row"><span class="ph-label">{${escHtml(p)}}</span>${field}${tag}</div>`;
   }).join('');
   bodyEl.innerHTML = `<div class="ticket">
       <div class="ticket-head"><span>${escHtml(snippet.category||'Allgemein')}</span><span>${placeholders.length} Platzhalter</span></div>
@@ -557,7 +694,7 @@ function renderMain() {
   function currentText() {
     const vals = {};
     inputs.forEach(i => { vals[i.dataset.ph] = i.value; });
-    return snippet.body.replace(/\{([^}]+)\}/g, (m, k) => vals[k] ? vals[k] : m);
+    return snippet.body.replace(/\{([^}]+)\}/g, (m, inner) => vals[phName(inner)] || `{${phName(inner)}}`);
   }
   function updatePreview() { outputEl.innerHTML = escHtml(currentText()).replace(/\{([^}]+)\}/g, '<mark>{$1}</mark>'); }
   function hideWarning() { copyWarned = false; warnEl.classList.add('hidden'); }
@@ -580,6 +717,7 @@ function renderMain() {
       }
       hideWarning();
       inputs.forEach(i => i.classList.remove('missing'));
+      recordUsage(snippet.id); renderSnippetList();
       copyBtn.textContent = '✓ Kopiert'; copyBtn.classList.add('copied');
       setTimeout(() => { if (copyBtn.isConnected) { copyBtn.textContent = '📋 Kopieren'; copyBtn.classList.remove('copied'); } }, 1500);
     });
@@ -589,7 +727,7 @@ function renderMain() {
   inputs.forEach((inp, i) => {
     inp.addEventListener('input', () => {
       sessionValues[inp.dataset.ph] = inp.value;
-      inp.classList.remove('prefilled', 'missing');
+      inp.classList.remove('prefilled', 'missing', 'auto');
       const tag = inp.nextElementSibling;
       if (tag && tag.classList.contains('prefilled-tag')) tag.remove();
       hideWarning(); updatePreview();
@@ -603,6 +741,7 @@ function renderMain() {
   });
   updatePreview();
   copyBtn.addEventListener('click', copyCurrent);
+  $('favBtn').addEventListener('click', () => toggleFavorite(snippet.id));
   if ($('resetBtn')) $('resetBtn').addEventListener('click', () => { sessionValues = {}; renderMain(); focusFirstField(); });
   $('dupBtn').addEventListener('click', () => {
     const copy = { id: uid(), title: snippet.title + ' (Kopie)', category: snippet.category, body: snippet.body };
@@ -624,7 +763,7 @@ function renderEditForm() {
   titleEl.textContent = isNew ? 'Neuer Textbaustein' : 'Bearbeiten';
   actionsEl.innerHTML = '';
   const catOptions = state.categories.map(c => `<option value="${escHtml(c)}" ${c===snippet.category?'selected':''}>${escHtml(c)}</option>`).join('');
-  bodyEl.innerHTML = `<div class="row"><div class="field"><label>Titel</label><input type="text" id="fTitle" value="${escHtml(snippet.title)}" placeholder="z.B. Begrüßung – Ticket Eingang"></div><div class="field"><label>Kategorie</label><select id="fCategory">${catOptions||'<option value="">– Keine Kategorien –</option>'}</select></div></div><div class="field"><label>Text</label><textarea id="fBody" placeholder="Hallo {Name}, ...">${escHtml(snippet.body)}</textarea><div class="hint">Platzhalter in {geschweiften Klammern} werden erkannt. Globale Platzhalter (z.B. {Agentname}) werden automatisch vorausgefüllt. <kbd>Strg</kbd>+<kbd>Enter</kbd> speichert.</div></div><div class="actions"><button class="primary" id="saveBtn">Speichern</button><button class="secondary" id="cancelBtn">Abbrechen</button></div>`;
+  bodyEl.innerHTML = `<div class="row"><div class="field"><label>Titel</label><input type="text" id="fTitle" value="${escHtml(snippet.title)}" placeholder="z.B. Begrüßung – Ticket Eingang"></div><div class="field"><label>Kategorie</label><select id="fCategory">${catOptions||'<option value="">– Keine Kategorien –</option>'}</select></div></div><div class="field"><label>Text</label><textarea id="fBody" placeholder="Hallo {Name}, ...">${escHtml(snippet.body)}</textarea><div class="hint">Platzhalter: <code>{Name}</code> Freitext · <code>{Anrede|Herr|Frau}</code> Auswahlliste · <code>{Datum}</code>, <code>{Datum+14}</code>, <code>{Werktag+5}</code>, <code>{Uhrzeit}</code>, <code>{Wochentag}</code> werden automatisch befüllt.<br>Globale Platzhalter (z.B. <code>{Agentname}</code>) werden vorausgefüllt. <kbd>Strg</kbd>+<kbd>Enter</kbd> speichert.</div></div><div class="actions"><button class="primary" id="saveBtn">Speichern</button><button class="secondary" id="cancelBtn">Abbrechen</button></div>`;
   $('saveBtn').addEventListener('click', () => {
     const title = $('fTitle').value.trim();
     const category = $('fCategory').value;
@@ -643,7 +782,9 @@ function renderEditForm() {
 function render() { renderCatChips(); renderSnippetList(); renderMain(); renderBackupBanner(); }
 
 // ---------- Initialisierung & Ereignisse ----------
-loadMeta(); load(); save();
+loadMeta(); loadUsage(); load(); save();
+$('sortSelect').value = sortMode();
+$('sortSelect').addEventListener('change', e => { meta.sort = e.target.value; saveMeta(); renderSnippetList(); });
 
 $('addCatBtn').addEventListener('click', () => {
   const input = $('newCatInput');
