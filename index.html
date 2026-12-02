@@ -139,14 +139,23 @@
   .hint code { font-family: var(--mono); color: var(--accent); }
   button.fav-btn.on { color: var(--accent); border-color: var(--accent-dim); }
   .ph-toolbar { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
-  .ph-group { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-  .ph-group-label { font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-dim); min-width: 62px; }
+  .ph-group { display: flex; align-items: flex-start; gap: 5px; }
+  .ph-btns { flex: 1; display: flex; flex-wrap: wrap; gap: 5px; }
+  .ph-group-label { font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-dim); min-width: 72px; padding-top: 5px; }
   .ph-insert { font-family: var(--mono); font-size: 11px; padding: 3px 8px; border-radius: 100px; border: 1px solid var(--border); background: transparent; color: var(--accent); cursor: pointer; transition: all 0.12s; }
   .ph-insert:hover { border-color: var(--accent); background: rgba(217,160,91,0.08); }
   .ph-insert.auto { color: #7fae8a; }
   .ph-insert.auto:hover { border-color: #7fae8a; background: rgba(127,174,138,0.08); }
   .ph-insert.used { color: var(--text); }
   .ph-insert.used:hover { border-color: var(--text-dim); background: var(--panel-light); }
+  .ph-insert.custom { color: #8fb3d9; }
+  .ph-insert.custom:hover { border-color: #8fb3d9; background: rgba(143,179,217,0.08); }
+  .ph-new { font-family: var(--sans); font-size: 11px; padding: 3px 9px; border-radius: 100px; border: 1px dashed var(--border); background: transparent; color: var(--text-dim); cursor: pointer; }
+  .ph-new:hover { border-color: var(--accent); color: var(--accent); }
+  .sp-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .sp-row input { flex: 1; font-family: var(--mono); font-size: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 5px; color: #8fb3d9; padding: 7px 10px; }
+  .sp-row input:focus, #newSpInput:focus { outline: none; border-color: var(--accent-dim); }
+  #newSpInput { flex: 1; font-family: var(--mono); }
   .ph-group .empty-note { font-size: 11px; color: var(--text-dim); }
   @media (max-width: 760px) {
     html, body { height: auto; }
@@ -181,6 +190,17 @@
     <div class="hint-box">
       Globale Platzhalter werden automatisch in alle Textbausteine eingefügt. Du kannst sie beim Verwenden noch überschreiben.<br><br>
       Beispiele: <span style="color:var(--accent);">{Agentname}</span>, <span style="color:var(--accent);">{Signatur}</span>, <span style="color:var(--accent);">{Team}</span>
+    </div>
+    <div class="settings-section-title">✎ Eigene Platzhalter</div>
+    <div id="spList"></div>
+    <div class="add-gph-row">
+      <input type="text" id="newSpInput" placeholder="z.B. Vertragsnummer oder Anrede|Herr|Frau">
+      <button class="cat-add-btn" id="addSpBtn">+</button>
+    </div>
+    <div class="hint-box">
+      Eigene Platzhalter stehen beim Anlegen und Bearbeiten eines Textbausteins als Schaltflächen bereit und werden beim Verwenden ausgefüllt.
+      Mit <span style="color:var(--accent);">|</span> getrennte Werte ergeben eine Auswahlliste, z.B. <span style="color:var(--accent);">Anrede|Sehr geehrte Frau|Sehr geehrter Herr</span>.
+      Änderungen wirken sich nicht auf bereits gespeicherte Bausteine aus.
     </div>
     <div class="settings-section-title">⇅ Daten sichern</div>
     <div class="data-actions">
@@ -255,6 +275,7 @@ let activeCategory = null;
 let searchTerm = '';
 let mode = 'view';
 let sessionValues = {};   // in dieser Sitzung eingegebene Platzhalterwerte, bleiben beim Wechsel des Bausteins erhalten
+let spDraft = [];         // Arbeitskopie der eigenen Platzhalter (Schreibweise "Name|Option")
 let gphDraft = [];        // Arbeitskopie der globalen Platzhalter, wird erst bei "Speichern" übernommen
 let currentCopy = null;   // Kopierfunktion des aktuell angezeigten Bausteins
 let importMode = 'merge';
@@ -269,6 +290,12 @@ const seedSnippets = [
   { id: 'seed2', title: 'Passwort zurücksetzen', category: 'Technik', body: 'Hallo {Name},\n\num Ihr Passwort zurückzusetzen, klicken Sie bitte auf "Passwort vergessen" auf der Login-Seite.\n\nViele Grüße\n{Agentname}' },
   { id: 'seed3', title: 'Rückfrage – weitere Infos', category: 'Allgemein', body: 'Hallo {Name},\n\num Ihnen bei Ticket {Ticketnummer} weiterzuhelfen, benötigen wir noch:\n\n- {Information}\n\nViele Grüße\n{Agentname}' },
   { id: 'seed4', title: 'Vorgang abgeschlossen', category: 'Abschluss', body: 'Hallo {Name},\n\nIhr Anliegen (Ticket {Ticketnummer}) wurde erfolgreich bearbeitet.\n\nViele Grüße\n{Agentname}' }
+];
+const seedSavedPh = [
+  { name: 'Anrede', options: ['Sehr geehrte Frau', 'Sehr geehrter Herr', 'Guten Tag'] },
+  { name: 'Name', options: [] },
+  { name: 'Ticketnummer', options: [] },
+  { name: 'Kundennummer', options: [] }
 ];
 const seedGlobalPh = [
   { key: 'Agentname', value: '' },
@@ -319,6 +346,20 @@ function dynamicValue(name) {
 }
 function getGlobalValue(key) { const g = state.globalPlaceholders.find(p => p.key === key); return g ? g.value : ''; }
 function cleanKey(key) { return String(key).trim().replace(/^\{+|\}+$/g, '').trim(); }
+// Eigene Platzhalter: Schreibweise "Name" oder "Name|Option 1|Option 2"
+function phSyntax(p) { return [p.name, ...p.options].join('|'); }
+function parsePhSyntax(str) {
+  const parts = cleanKey(str).split('|').map(x => x.trim());
+  return { name: parts[0], options: [...new Set(parts.slice(1).filter(Boolean))] };
+}
+function customPhError(p, otherNames) {
+  if (!p.name) return 'Bitte einen Namen eingeben.';
+  if (/[{}]/.test(p.name)) return 'Der Name darf keine geschweiften Klammern enthalten.';
+  if (dynamicValue(p.name) !== null) return `{${p.name}} ist bereits ein automatischer Platzhalter.`;
+  if (state.globalPlaceholders.some(g => g.key === p.name)) return `{${p.name}} ist bereits ein globaler Platzhalter.`;
+  if (otherNames.includes(p.name)) return `Der Platzhalter {${p.name}} existiert bereits.`;
+  return null;
+}
 
 // Bringt geladene oder importierte Daten in eine gültige Form und repariert Inkonsistenzen.
 function normalizeState(raw) {
@@ -346,12 +387,20 @@ function normalizeState(raw) {
     .filter(p => p && typeof p.key === 'string' && cleanKey(p.key))
     .map(p => ({ key: cleanKey(p.key), value: typeof p.value === 'string' ? p.value : '' }))
     .filter(p => seen.has(p.key) ? false : (seen.add(p.key), true));
-  return { categories: cats, snippets, globalPlaceholders };
+  // Eigene Platzhalter; fehlt die Liste (ältere Daten), werden die Vorgaben übernommen
+  const seenSp = new Set();
+  const savedPlaceholders = Array.isArray(s.savedPlaceholders)
+    ? s.savedPlaceholders
+        .filter(p => p && typeof p.name === 'string' && cleanKey(p.name))
+        .map(p => ({ name: cleanKey(p.name), options: [...new Set((Array.isArray(p.options) ? p.options : []).filter(o => typeof o === 'string' && o.trim()).map(o => o.trim()))] }))
+        .filter(p => seenSp.has(p.name) ? false : (seenSp.add(p.name), true))
+    : JSON.parse(JSON.stringify(seedSavedPh));
+  return { categories: cats, snippets, globalPlaceholders, savedPlaceholders };
 }
 
 function load() {
   try { const raw = localStorage.getItem(STORAGE_KEY); if (raw) { state = normalizeState(JSON.parse(raw)); return; } } catch(e) {}
-  state = { categories: [...seedCategories], snippets: JSON.parse(JSON.stringify(seedSnippets)), globalPlaceholders: JSON.parse(JSON.stringify(seedGlobalPh)) };
+  state = { categories: [...seedCategories], snippets: JSON.parse(JSON.stringify(seedSnippets)), globalPlaceholders: JSON.parse(JSON.stringify(seedGlobalPh)), savedPlaceholders: JSON.parse(JSON.stringify(seedSavedPh)) };
 }
 function save() {
   try {
@@ -466,13 +515,25 @@ function renderSettingsPanel() {
   list.querySelectorAll('.gph-value').forEach(inp => inp.addEventListener('input', e => { gphDraft[e.target.dataset.idx].value = e.target.value; }));
   list.querySelectorAll('.gph-del').forEach(btn => btn.addEventListener('click', e => { gphDraft.splice(parseInt(e.target.dataset.idx), 1); renderSettingsPanel(); }));
 }
+function renderSpList() {
+  const list = $('spList');
+  list.innerHTML = spDraft.map((v, i) => `
+    <div class="sp-row">
+      <input type="text" value="${escHtml(v)}" data-idx="${i}" placeholder="Name oder Name|Option|Option">
+      <button class="gph-del" data-idx="${i}" title="Entfernen">×</button>
+    </div>`).join('');
+  list.querySelectorAll('input').forEach(inp => inp.addEventListener('input', e => { spDraft[e.target.dataset.idx] = e.target.value; }));
+  list.querySelectorAll('.gph-del').forEach(btn => btn.addEventListener('click', e => { spDraft.splice(parseInt(e.target.dataset.idx), 1); renderSpList(); }));
+}
 function openSettings() {
   gphDraft = state.globalPlaceholders.map(p => ({ ...p }));
+  spDraft = state.savedPlaceholders.map(phSyntax);
+  renderSpList();
   renderSettingsPanel();
   renderLastExportInfo();
   overlay.classList.remove('hidden');
 }
-function closeSettings() { overlay.classList.add('hidden'); gphDraft = []; }
+function closeSettings() { overlay.classList.add('hidden'); gphDraft = []; spDraft = []; }
 
 $('openSettings').addEventListener('click', openSettings);
 $('closeSettings').addEventListener('click', closeSettings);
@@ -484,7 +545,16 @@ $('saveSettings').addEventListener('click', () => {
   if (cleaned.some(p => /[{}|]/.test(p.key))) { alert('Platzhalter-Namen dürfen weder geschweifte Klammern noch | enthalten.'); return; }
   const dup = cleaned.find((p, i) => cleaned.findIndex(q => q.key === p.key) !== i);
   if (dup) { alert(`Der Platzhalter "${dup.key}" ist doppelt vorhanden.`); return; }
-  state.globalPlaceholders = cleaned;
+  const prevGlobals = state.globalPlaceholders;
+  state.globalPlaceholders = cleaned;  // für die Prüfung der eigenen Platzhalter gegen globale Namen
+  const custom = [];
+  for (const line of spDraft.map(v => v.trim()).filter(Boolean)) {
+    const p = parsePhSyntax(line);
+    const err = customPhError(p, custom.map(c => c.name));
+    if (err) { state.globalPlaceholders = prevGlobals; alert('Eigene Platzhalter: ' + err); return; }
+    custom.push(p);
+  }
+  state.savedPlaceholders = custom;
   save(); closeSettings(); render();
 });
 $('addGphBtn').addEventListener('click', () => {
@@ -497,6 +567,16 @@ $('addGphBtn').addEventListener('click', () => {
   nameEl.value = ''; valueEl.value = ''; nameEl.focus();
   renderSettingsPanel();
 });
+$('addSpBtn').addEventListener('click', () => {
+  const input = $('newSpInput');
+  const p = parsePhSyntax(input.value);
+  const err = customPhError(p, spDraft.map(v => parsePhSyntax(v).name));
+  if (err) { alert(err); return; }
+  spDraft.push(phSyntax(p));
+  input.value = ''; input.focus();
+  renderSpList();
+});
+$('newSpInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('addSpBtn').click(); });
 ['newGphName', 'newGphValue'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $('addGphBtn').click(); }));
 
 // ---------- Export / Import ----------
@@ -525,8 +605,9 @@ $('importFile').addEventListener('change', e => {
   if (!file) return;
   const reader = new FileReader();
   reader.onload = () => {
-    let data;
-    try { data = normalizeState(JSON.parse(reader.result)); } catch(err) { alert('Die Datei ist keine gültige JSON-Datei.'); return; }
+    let data, raw;
+    try { raw = JSON.parse(reader.result); data = normalizeState(raw); } catch(err) { alert('Die Datei ist keine gültige JSON-Datei.'); return; }
+    if (!raw || !Array.isArray(raw.savedPlaceholders)) data.hasNoSavedPlaceholders = true;
     if (data.snippets.length === 0 && data.categories.length === 0 && data.globalPlaceholders.length === 0) { alert('Die Datei enthält keine Textbausteine.'); return; }
     importData(data);
   };
@@ -536,6 +617,7 @@ $('importFile').addEventListener('change', e => {
 function importData(data) {
   if (importMode === 'replace') {
     if (!confirm(`Der aktuelle Bestand (${state.snippets.length} Bausteine) wird durch ${data.snippets.length} Bausteine aus der Datei ersetzt. Fortfahren?`)) return;
+    delete data.hasNoSavedPlaceholders;
     state = data;
     save();
     alert(`Import abgeschlossen: ${data.snippets.length} Bausteine übernommen.`);
@@ -549,6 +631,7 @@ function importData(data) {
       added++;
     });
     data.globalPlaceholders.forEach(p => { if (!state.globalPlaceholders.some(q => q.key === p.key)) state.globalPlaceholders.push({ ...p }); });
+    if (!data.hasNoSavedPlaceholders) data.savedPlaceholders.forEach(p => { if (!state.savedPlaceholders.some(q => q.name === p.name)) state.savedPlaceholders.push({ name: p.name, options: [...p.options] }); });
     state = normalizeState(state);
     save();
     alert(`Import abgeschlossen: ${added} Bausteine übernommen, ${skipped} bereits vorhanden.`);
@@ -773,7 +856,7 @@ function renderEditForm() {
   titleEl.textContent = isNew ? 'Neuer Textbaustein' : 'Bearbeiten';
   actionsEl.innerHTML = '';
   const catOptions = state.categories.map(c => `<option value="${escHtml(c)}" ${c===snippet.category?'selected':''}>${escHtml(c)}</option>`).join('');
-  bodyEl.innerHTML = `<div class="row"><div class="field"><label>Titel</label><input type="text" id="fTitle" value="${escHtml(snippet.title)}" placeholder="z.B. Begrüßung – Ticket Eingang"></div><div class="field"><label>Kategorie</label><select id="fCategory">${catOptions||'<option value="">– Keine Kategorien –</option>'}</select></div></div><div class="field"><label>Text</label><textarea id="fBody" placeholder="Hallo {Name}, ...">${escHtml(snippet.body)}</textarea>${placeholderToolbar()}<div class="hint">Platzhalter: <code>{Name}</code> Freitext · <code>{Anrede|Herr|Frau}</code> Auswahlliste · <code>{Datum}</code>, <code>{Datum+14}</code>, <code>{Werktag+5}</code>, <code>{Uhrzeit}</code>, <code>{Wochentag}</code> werden automatisch befüllt.<br>Globale Platzhalter (z.B. <code>{Agentname}</code>) werden vorausgefüllt. <kbd>Strg</kbd>+<kbd>Enter</kbd> speichert.</div></div><div class="actions"><button class="primary" id="saveBtn">Speichern</button><button class="secondary" id="cancelBtn">Abbrechen</button></div>`;
+  bodyEl.innerHTML = `<div class="row"><div class="field"><label>Titel</label><input type="text" id="fTitle" value="${escHtml(snippet.title)}" placeholder="z.B. Begrüßung – Ticket Eingang"></div><div class="field"><label>Kategorie</label><select id="fCategory">${catOptions||'<option value="">– Keine Kategorien –</option>'}</select></div></div><div class="field"><label>Text</label><textarea id="fBody" placeholder="Hallo {Name}, ...">${escHtml(snippet.body)}</textarea><div id="phToolbarWrap">${placeholderToolbar()}</div><div class="hint">Platzhalter: <code>{Name}</code> Freitext · <code>{Anrede|Herr|Frau}</code> Auswahlliste · <code>{Datum}</code>, <code>{Datum+14}</code>, <code>{Werktag+5}</code>, <code>{Uhrzeit}</code>, <code>{Wochentag}</code> werden automatisch befüllt.<br>Globale Platzhalter (z.B. <code>{Agentname}</code>) werden vorausgefüllt. <kbd>Strg</kbd>+<kbd>Enter</kbd> speichert.</div></div><div class="actions"><button class="primary" id="saveBtn">Speichern</button><button class="secondary" id="cancelBtn">Abbrechen</button></div>`;
   $('saveBtn').addEventListener('click', () => {
     const title = $('fTitle').value.trim();
     const category = $('fCategory').value;
@@ -788,19 +871,34 @@ function renderEditForm() {
   const bodyInput = $('fBody');
   let cursorSet = false;  // erst nach Klick/Eingabe im Textfeld gilt die Cursorposition, sonst wird am Ende eingefügt
   ['focus', 'click', 'keyup', 'select'].forEach(ev => bodyInput.addEventListener(ev, () => { cursorSet = true; }));
-  bodyEl.querySelectorAll('.ph-insert').forEach(btn => {
-    btn.addEventListener('mousedown', e => e.preventDefault());  // Fokus und Auswahl im Textfeld behalten
-    btn.addEventListener('click', () => {
-      const token = '{' + btn.dataset.insert + '}';
-      if (!cursorSet) { bodyInput.selectionStart = bodyInput.selectionEnd = bodyInput.value.length; }
-      bodyInput.focus();
-      cursorSet = true;
-      // execCommand erhält die Rückgängig-Funktion (Strg+Z); Fallback für Browser ohne Unterstützung
-      let ok = false;
-      try { ok = document.execCommand('insertText', false, token); } catch(e) {}
-      if (!ok) bodyInput.setRangeText(token, bodyInput.selectionStart, bodyInput.selectionEnd, 'end');
+  function insertToken(token) {
+    if (!cursorSet) { bodyInput.selectionStart = bodyInput.selectionEnd = bodyInput.value.length; }
+    bodyInput.focus();
+    cursorSet = true;
+    // execCommand erhält die Rückgängig-Funktion (Strg+Z); Fallback für Browser ohne Unterstützung
+    let ok = false;
+    try { ok = document.execCommand('insertText', false, token); } catch(e) {}
+    if (!ok) bodyInput.setRangeText(token, bodyInput.selectionStart, bodyInput.selectionEnd, 'end');
+  }
+  function bindToolbar() {
+    const wrap = $('phToolbarWrap');
+    wrap.querySelectorAll('.ph-insert, .ph-new').forEach(btn => btn.addEventListener('mousedown', e => e.preventDefault()));  // Fokus und Auswahl im Textfeld behalten
+    wrap.querySelectorAll('.ph-insert').forEach(btn => btn.addEventListener('click', () => insertToken('{' + btn.dataset.insert + '}')));
+    wrap.querySelector('.ph-new').addEventListener('click', () => {
+      const input = prompt('Neuer Platzhalter – Name eingeben.\nFür eine Auswahlliste die Optionen mit | trennen, z.B. Anrede|Sehr geehrte Frau|Sehr geehrter Herr');
+      if (input === null || !input.trim()) return;
+      const p = parsePhSyntax(input);
+      const err = customPhError(p, state.savedPlaceholders.map(x => x.name));
+      if (err) { alert(err); return; }
+      state.savedPlaceholders.push(p);
+      save();
+      // nur die Leiste neu aufbauen, damit Text und Cursor im Formular erhalten bleiben
+      wrap.innerHTML = placeholderToolbar();
+      bindToolbar();
+      insertToken('{' + phSyntax(p) + '}');
     });
-  });
+  }
+  bindToolbar();
 
   const titleInput = $('fTitle');
   titleInput.focus();
@@ -811,7 +909,7 @@ const AUTO_PLACEHOLDERS = ['Datum', 'Datum+7', 'Datum+14', 'Werktag+3', 'Werktag
 const MAX_USED_PLACEHOLDERS = 15;
 // Platzhalter aus allen Bausteinen, ohne globale und automatische; sortiert nach Anzahl der Bausteine, die sie verwenden
 function usedPlaceholders() {
-  const globals = new Set(state.globalPlaceholders.map(p => p.key));
+  const globals = new Set([...state.globalPlaceholders.map(p => p.key), ...state.savedPlaceholders.map(p => p.name)]);
   const map = new Map();
   state.snippets.forEach(sn => {
     parsePlaceholders(sn.body).forEach(ph => {
@@ -840,10 +938,15 @@ function placeholderToolbar() {
     ? globals.map(k => btn(k, '', getGlobalValue(k) ? `Aktueller Wert: ${getGlobalValue(k)}` : 'Noch kein Wert hinterlegt (⚙)')).join('')
     : '<span class="empty-note">Keine angelegt – unter ⚙ hinzufügen.</span>';
   const autoBtns = AUTO_PLACEHOLDERS.map(k => btn(k, 'auto', `Ergibt heute: ${dynamicValue(k)}`)).join('');
+  const customBtns = state.savedPlaceholders.map(p => p.options.length
+      ? btn(phSyntax(p), 'custom', `Auswahlliste: ${p.options.join(', ')}`, p.name + '|…')
+      : btn(p.name, 'custom', 'Eigener Platzhalter (⚙ zum Bearbeiten)')).join('')
+    + '<button type="button" class="ph-new" title="Neuen eigenen Platzhalter anlegen und einfügen">+ Neu</button>';
   return `<div class="ph-toolbar">
-      <div class="ph-group"><span class="ph-group-label">Global</span>${globalBtns}</div>
-      <div class="ph-group"><span class="ph-group-label">Datum</span>${autoBtns}</div>
-      <div class="ph-group"><span class="ph-group-label">Verwendet</span>${usedBtns}</div>
+      <div class="ph-group"><span class="ph-group-label">Global</span><div class="ph-btns">${globalBtns}</div></div>
+      <div class="ph-group"><span class="ph-group-label">Eigene</span><div class="ph-btns">${customBtns}</div></div>
+      <div class="ph-group"><span class="ph-group-label">Datum</span><div class="ph-btns">${autoBtns}</div></div>
+      <div class="ph-group"><span class="ph-group-label">Verwendet</span><div class="ph-btns">${usedBtns}</div></div>
     </div>`;
 }
 
