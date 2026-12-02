@@ -116,6 +116,12 @@
   .data-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .shortcut-hint { margin-top: 14px; font-size: 11px; color: var(--text-dim); line-height: 1.9; }
   kbd { font-family: var(--mono); font-size: 10px; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 3px; padding: 1px 5px; }
+  .backup-banner { margin: 10px 12px 0; padding: 10px 12px; border: 1px solid var(--accent-dim); background: rgba(217,160,91,0.08); border-radius: 6px; font-size: 12px; line-height: 1.5; }
+  .backup-banner.hidden { display: none; }
+  .backup-banner b { color: var(--accent); }
+  .backup-banner .bb-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .backup-banner button { padding: 6px 10px; font-size: 12px; }
+  .last-export { font-size: 11px; color: var(--text-dim); margin-top: 8px; }
   @media (max-width: 760px) {
     html, body { height: auto; }
     .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; min-height: 100vh; }
@@ -157,6 +163,7 @@
       <button class="secondary small" id="importMergeBtn">Importieren – ergänzen</button>
       <input type="file" id="importFile" accept="application/json,.json" hidden>
     </div>
+    <div class="last-export" id="lastExportInfo"></div>
     <div class="hint-box">
       Die Daten liegen nur in diesem Browser. Regelmäßig exportieren, um sie zu sichern oder auf einen anderen Rechner zu übertragen.<br><br>
       <b>Ersetzen:</b> Der aktuelle Bestand wird vollständig durch die Datei ersetzt.<br>
@@ -174,6 +181,13 @@
     <div class="sidebar-header">
       <h1>Quick Reply <span class="tag">v3</span></h1>
       <button class="settings-btn" id="openSettings" title="Einstellungen">⚙</button>
+    </div>
+    <div class="backup-banner hidden" id="backupBanner">
+      <div id="backupBannerText"></div>
+      <div class="bb-actions">
+        <button class="cat-add-btn" id="backupNowBtn">Jetzt sichern</button>
+        <button class="secondary" id="backupLaterBtn">In 3 Tagen erinnern</button>
+      </div>
     </div>
     <div class="cat-manager">
       <div class="cat-manager-title">Kategorien verwalten</div>
@@ -264,7 +278,50 @@ function load() {
   try { const raw = localStorage.getItem(STORAGE_KEY); if (raw) { state = normalizeState(JSON.parse(raw)); return; } } catch(e) {}
   state = { categories: [...seedCategories], snippets: JSON.parse(JSON.stringify(seedSnippets)), globalPlaceholders: JSON.parse(JSON.stringify(seedGlobalPh)) };
 }
-function save() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch(e) { alert('Speichern fehlgeschlagen: ' + e.message); } }
+function save() {
+  try {
+    const json = JSON.stringify(state);
+    if (localStorage.getItem(STORAGE_KEY) !== json) {
+      localStorage.setItem(STORAGE_KEY, json);
+      meta.lastChange = Date.now(); saveMeta();
+    }
+  } catch(e) { alert('Speichern fehlgeschlagen: ' + e.message); }
+}
+
+// ---------- Backup-Erinnerung ----------
+// Metadaten liegen getrennt vom Bestand und werden nicht mit exportiert.
+const META_KEY = 'quickreply_v3_meta';
+const BACKUP_INTERVAL_DAYS = 14;
+const SNOOZE_DAYS = 3;
+const DAY_MS = 24 * 60 * 60 * 1000;
+let meta = {};
+function saveMeta() { try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch(e) {} }
+function loadMeta() {
+  try { meta = JSON.parse(localStorage.getItem(META_KEY)) || {}; } catch(e) { meta = {}; }
+  if (!meta.firstUse) { meta.firstUse = Date.now(); saveMeta(); }
+}
+function formatDate(ts) { return new Date(ts).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }); }
+function backupDue() {
+  const now = Date.now();
+  if (meta.snoozeUntil && now < meta.snoozeUntil) return false;
+  // Seit dem letzten Export nichts geändert: kein neues Backup nötig
+  if (meta.lastExport && (!meta.lastChange || meta.lastChange <= meta.lastExport)) return false;
+  return now - (meta.lastExport || meta.firstUse) >= BACKUP_INTERVAL_DAYS * DAY_MS;
+}
+function renderBackupBanner() {
+  const banner = $('backupBanner');
+  if (!backupDue()) { banner.classList.add('hidden'); return; }
+  const text = meta.lastExport
+    ? `Das letzte Backup ist <b>${Math.floor((Date.now() - meta.lastExport) / DAY_MS)} Tage</b> alt (${formatDate(meta.lastExport)}). Seitdem wurden Bausteine geändert.`
+    : `Es wurde noch <b>kein Backup</b> deiner Textbausteine angelegt.`;
+  $('backupBannerText').innerHTML = text;
+  banner.classList.remove('hidden');
+}
+function renderLastExportInfo() {
+  $('lastExportInfo').textContent = meta.lastExport
+    ? `Letzter Export: ${formatDate(meta.lastExport)}`
+    : 'In diesem Browser wurde noch kein Export angelegt.';
+}
 
 function filteredSnippets() {
   const term = searchTerm.toLowerCase();
@@ -304,6 +361,7 @@ function renderSettingsPanel() {
 function openSettings() {
   gphDraft = state.globalPlaceholders.map(p => ({ ...p }));
   renderSettingsPanel();
+  renderLastExportInfo();
   overlay.classList.remove('hidden');
 }
 function closeSettings() { overlay.classList.add('hidden'); gphDraft = []; }
@@ -334,7 +392,7 @@ $('addGphBtn').addEventListener('click', () => {
 ['newGphName', 'newGphValue'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $('addGphBtn').click(); }));
 
 // ---------- Export / Import ----------
-$('exportBtn').addEventListener('click', () => {
+function exportData() {
   const payload = { app: 'quickreply', version: 1, exportedAt: new Date().toISOString(), ...state };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
@@ -342,6 +400,14 @@ $('exportBtn').addEventListener('click', () => {
   a.download = `quickreply-backup-${new Date().toISOString().slice(0, 10)}.json`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  meta.lastExport = Date.now(); meta.snoozeUntil = 0; saveMeta();
+  renderBackupBanner(); renderLastExportInfo();
+}
+$('exportBtn').addEventListener('click', exportData);
+$('backupNowBtn').addEventListener('click', exportData);
+$('backupLaterBtn').addEventListener('click', () => {
+  meta.snoozeUntil = Date.now() + SNOOZE_DAYS * DAY_MS; saveMeta();
+  renderBackupBanner();
 });
 $('importReplaceBtn').addEventListener('click', () => { importMode = 'replace'; $('importFile').click(); });
 $('importMergeBtn').addEventListener('click', () => { importMode = 'merge'; $('importFile').click(); });
@@ -574,10 +640,10 @@ function renderEditForm() {
   if (!isNew) titleInput.select();
 }
 
-function render() { renderCatChips(); renderSnippetList(); renderMain(); }
+function render() { renderCatChips(); renderSnippetList(); renderMain(); renderBackupBanner(); }
 
 // ---------- Initialisierung & Ereignisse ----------
-load(); save();
+loadMeta(); load(); save();
 
 $('addCatBtn').addEventListener('click', () => {
   const input = $('newCatInput');
