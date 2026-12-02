@@ -101,7 +101,7 @@
   .ph-row .prefilled-tag { font-family: var(--mono); font-size: 10px; color: var(--accent-dim); margin-left: 4px; }
   .ticket-output { padding: 16px; font-family: var(--mono); font-size: 13px; line-height: 1.7; white-space: pre-wrap; color: var(--text); }
   .ticket-output mark { background: rgba(217,160,91,0.18); color: var(--accent); border-radius: 3px; padding: 0 2px; }
-  .ticket-foot { padding: 12px 16px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; }
+  .ticket-foot { padding: 12px 16px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
   .copy-btn { background: var(--accent); color: #2a1d0e; font-family: var(--sans); font-weight: 600; font-size: 13px; padding: 9px 16px; border-radius: 6px; border: none; cursor: pointer; transition: background 0.12s; }
   .copy-btn:hover { background: #e6b274; }
   .copy-btn.copied { background: #7fae8a; color: #1a2c1f; }
@@ -109,6 +109,26 @@
   .empty-state .glyph { font-family: var(--mono); font-size: 32px; color: var(--accent-dim); margin-bottom: 16px; }
   .empty-state h3 { color: var(--text); font-size: 16px; margin: 0 0 8px; }
   .empty-state p { font-size: 12px; line-height: 1.7; max-width: 320px; margin: 0; }
+  button.small { padding: 7px 12px; font-size: 12px; }
+  .ph-row input.missing { border-color: #d97373; background: rgba(217,115,115,0.06); }
+  .copy-warning { margin-right: auto; font-size: 11px; color: #d97373; line-height: 1.5; }
+  .copy-warning.hidden { display: none; }
+  .data-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .shortcut-hint { margin-top: 14px; font-size: 11px; color: var(--text-dim); line-height: 1.9; }
+  kbd { font-family: var(--mono); font-size: 10px; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 3px; padding: 1px 5px; }
+  @media (max-width: 760px) {
+    html, body { height: auto; }
+    .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; min-height: 100vh; }
+    .sidebar { border-right: none; border-bottom: 1px solid var(--border); max-height: 55vh; }
+    .main-header { padding: 12px 16px; flex-wrap: wrap; gap: 8px; }
+    .main-body { padding: 16px; max-width: none; }
+    .row { flex-direction: column; gap: 0; }
+    .ph-row { flex-direction: column; align-items: stretch; gap: 4px; }
+    .ph-row .ph-label { min-width: 0; }
+    .gph-row .gph-name, .add-gph-row .gph-name-input { width: 100px; }
+    .ticket-foot { flex-wrap: wrap; }
+    .copy-warning { flex-basis: 100%; }
+  }
   ::-webkit-scrollbar { width: 8px; }
   ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
@@ -130,7 +150,20 @@
       Globale Platzhalter werden automatisch in alle Textbausteine eingefügt. Du kannst sie beim Verwenden noch überschreiben.<br><br>
       Beispiele: <span style="color:var(--accent);">{Agentname}</span>, <span style="color:var(--accent);">{Signatur}</span>, <span style="color:var(--accent);">{Team}</span>
     </div>
-    <div style="margin-top: 20px; display: flex; justify-content: flex-end;">
+    <div class="settings-section-title">⇅ Daten sichern</div>
+    <div class="data-actions">
+      <button class="secondary small" id="exportBtn">Exportieren (JSON)</button>
+      <button class="secondary small" id="importReplaceBtn">Importieren – ersetzen</button>
+      <button class="secondary small" id="importMergeBtn">Importieren – ergänzen</button>
+      <input type="file" id="importFile" accept="application/json,.json" hidden>
+    </div>
+    <div class="hint-box">
+      Die Daten liegen nur in diesem Browser. Regelmäßig exportieren, um sie zu sichern oder auf einen anderen Rechner zu übertragen.<br><br>
+      <b>Ersetzen:</b> Der aktuelle Bestand wird vollständig durch die Datei ersetzt.<br>
+      <b>Ergänzen:</b> Nur neue Bausteine, Kategorien und Platzhalter werden übernommen, Vorhandenes bleibt unverändert.
+    </div>
+    <div style="margin-top: 20px; display: flex; justify-content: flex-end; gap: 10px;">
+      <button class="secondary" id="cancelSettings">Abbrechen</button>
       <button class="primary" id="saveSettings">Speichern & Schließen</button>
     </div>
   </div>
@@ -151,7 +184,7 @@
       <div class="cat-chips" id="catChips"></div>
     </div>
     <div class="search-box">
-      <input type="text" id="searchInput" placeholder="Suchen…">
+      <input type="text" id="searchInput" placeholder="Suchen… (Strg+K)">
     </div>
     <div class="snippet-list" id="snippetList"></div>
     <button class="new-btn" id="newSnippetBtn">+ Neuer Textbaustein</button>
@@ -172,6 +205,14 @@ let selectedId = null;
 let activeCategory = null;
 let searchTerm = '';
 let mode = 'view';
+let sessionValues = {};   // in dieser Sitzung eingegebene Platzhalterwerte, bleiben beim Wechsel des Bausteins erhalten
+let gphDraft = [];        // Arbeitskopie der globalen Platzhalter, wird erst bei "Speichern" übernommen
+let currentCopy = null;   // Kopierfunktion des aktuell angezeigten Bausteins
+let importMode = 'merge';
+
+const $ = id => document.getElementById(id);
+const searchInput = $('searchInput');
+const overlay = $('settingsOverlay');
 
 const seedCategories = ['Allgemein', 'Technik', 'Abschluss'];
 const seedSnippets = [
@@ -185,166 +226,396 @@ const seedGlobalPh = [
   { key: 'Signatur', value: '' }
 ];
 
-function load() {
-  try { const raw = localStorage.getItem(STORAGE_KEY); if (raw) { state = JSON.parse(raw); return; } } catch(e) {}
-  state = { categories: [...seedCategories], snippets: JSON.parse(JSON.stringify(seedSnippets)), globalPlaceholders: JSON.parse(JSON.stringify(seedGlobalPh)) };
-}
-function save() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch(e) {} }
-function uid() { return 's' + Date.now() + Math.floor(Math.random()*1000); }
+// ---------- Hilfsfunktionen ----------
+function uid() { return 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 function escHtml(str) { return String(str).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function extractPlaceholders(text) { const m = text.match(/\{([^}]+)\}/g) || []; return [...new Set(m.map(x => x.slice(1,-1)))]; }
 function getGlobalValue(key) { const g = state.globalPlaceholders.find(p => p.key === key); return g ? g.value : ''; }
+function cleanKey(key) { return String(key).trim().replace(/^\{+|\}+$/g, '').trim(); }
+
+// Bringt geladene oder importierte Daten in eine gültige Form und repariert Inkonsistenzen.
+function normalizeState(raw) {
+  const s = raw && typeof raw === 'object' ? raw : {};
+  const cats = [...new Set((Array.isArray(s.categories) ? s.categories : [])
+    .filter(c => typeof c === 'string' && c.trim()).map(c => c.trim()))];
+  const ids = new Set();
+  const snippets = (Array.isArray(s.snippets) ? s.snippets : [])
+    .filter(x => x && typeof x.title === 'string' && typeof x.body === 'string')
+    .map(x => {
+      let id = typeof x.id === 'string' && x.id ? x.id : uid();
+      while (ids.has(id)) id = uid();
+      ids.add(id);
+      return { id, title: x.title, category: typeof x.category === 'string' ? x.category.trim() : '', body: x.body };
+    });
+  // Bausteine ohne gültige Kategorie (z. B. durch früheren Löschfehler) sichtbar machen
+  snippets.forEach(sn => {
+    if (!sn.category) sn.category = cats[0] || 'Allgemein';
+    if (!cats.includes(sn.category)) cats.push(sn.category);
+  });
+  const seen = new Set();
+  const globalPlaceholders = (Array.isArray(s.globalPlaceholders) ? s.globalPlaceholders : [])
+    .filter(p => p && typeof p.key === 'string' && cleanKey(p.key))
+    .map(p => ({ key: cleanKey(p.key), value: typeof p.value === 'string' ? p.value : '' }))
+    .filter(p => seen.has(p.key) ? false : (seen.add(p.key), true));
+  return { categories: cats, snippets, globalPlaceholders };
+}
+
+function load() {
+  try { const raw = localStorage.getItem(STORAGE_KEY); if (raw) { state = normalizeState(JSON.parse(raw)); return; } } catch(e) {}
+  state = { categories: [...seedCategories], snippets: JSON.parse(JSON.stringify(seedSnippets)), globalPlaceholders: JSON.parse(JSON.stringify(seedGlobalPh)) };
+}
+function save() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch(e) { alert('Speichern fehlgeschlagen: ' + e.message); } }
+
 function filteredSnippets() {
+  const term = searchTerm.toLowerCase();
   return state.snippets.filter(s => {
     const matchCat = !activeCategory || s.category === activeCategory;
-    const term = searchTerm.toLowerCase();
     const matchSearch = !term || s.title.toLowerCase().includes(term) || s.body.toLowerCase().includes(term) || (s.category||'').toLowerCase().includes(term);
     return matchCat && matchSearch;
   });
 }
 
+function legacyCopy(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch(e) {}
+  ta.remove(); return ok;
+}
+function copyToClipboard(text) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text).then(() => true, () => legacyCopy(text));
+  return Promise.resolve(legacyCopy(text));
+}
+
+// ---------- Einstellungen ----------
 function renderSettingsPanel() {
-  const list = document.getElementById('gphList');
-  list.innerHTML = state.globalPlaceholders.map((p, i) => `
+  const list = $('gphList');
+  list.innerHTML = gphDraft.map((p, i) => `
     <div class="gph-row">
       <input class="gph-name" type="text" value="${escHtml(p.key)}" data-idx="${i}" placeholder="Platzhalter-Name">
       <input class="gph-value" type="text" value="${escHtml(p.value)}" data-idx="${i}" placeholder="Wert">
-      <button class="gph-del" data-idx="${i}">×</button>
+      <button class="gph-del" data-idx="${i}" title="Entfernen">×</button>
     </div>
   `).join('');
-  list.querySelectorAll('.gph-name').forEach(inp => { inp.addEventListener('input', e => { state.globalPlaceholders[e.target.dataset.idx].key = e.target.value; }); });
-  list.querySelectorAll('.gph-value').forEach(inp => { inp.addEventListener('input', e => { state.globalPlaceholders[e.target.dataset.idx].value = e.target.value; }); });
-  list.querySelectorAll('.gph-del').forEach(btn => { btn.addEventListener('click', e => { state.globalPlaceholders.splice(parseInt(e.target.dataset.idx), 1); renderSettingsPanel(); }); });
+  list.querySelectorAll('.gph-name').forEach(inp => inp.addEventListener('input', e => { gphDraft[e.target.dataset.idx].key = e.target.value; }));
+  list.querySelectorAll('.gph-value').forEach(inp => inp.addEventListener('input', e => { gphDraft[e.target.dataset.idx].value = e.target.value; }));
+  list.querySelectorAll('.gph-del').forEach(btn => btn.addEventListener('click', e => { gphDraft.splice(parseInt(e.target.dataset.idx), 1); renderSettingsPanel(); }));
 }
+function openSettings() {
+  gphDraft = state.globalPlaceholders.map(p => ({ ...p }));
+  renderSettingsPanel();
+  overlay.classList.remove('hidden');
+}
+function closeSettings() { overlay.classList.add('hidden'); gphDraft = []; }
 
-document.getElementById('openSettings').addEventListener('click', () => { renderSettingsPanel(); document.getElementById('settingsOverlay').classList.remove('hidden'); });
-document.getElementById('closeSettings').addEventListener('click', () => { document.getElementById('settingsOverlay').classList.add('hidden'); });
-document.getElementById('saveSettings').addEventListener('click', () => { save(); document.getElementById('settingsOverlay').classList.add('hidden'); render(); });
-document.getElementById('addGphBtn').addEventListener('click', () => {
-  const nameEl = document.getElementById('newGphName');
-  const valueEl = document.getElementById('newGphValue');
-  const key = nameEl.value.trim();
-  const value = valueEl.value.trim();
+$('openSettings').addEventListener('click', openSettings);
+$('closeSettings').addEventListener('click', closeSettings);
+$('cancelSettings').addEventListener('click', closeSettings);
+overlay.addEventListener('click', e => { if (e.target === overlay) closeSettings(); });
+$('saveSettings').addEventListener('click', () => {
+  const cleaned = gphDraft.map(p => ({ key: cleanKey(p.key), value: p.value.trim() })).filter(p => p.key || p.value);
+  if (cleaned.some(p => !p.key)) { alert('Jeder Platzhalter braucht einen Namen.'); return; }
+  if (cleaned.some(p => /[{}]/.test(p.key))) { alert('Platzhalter-Namen dürfen keine geschweiften Klammern enthalten.'); return; }
+  const dup = cleaned.find((p, i) => cleaned.findIndex(q => q.key === p.key) !== i);
+  if (dup) { alert(`Der Platzhalter "${dup.key}" ist doppelt vorhanden.`); return; }
+  state.globalPlaceholders = cleaned;
+  save(); closeSettings(); render();
+});
+$('addGphBtn').addEventListener('click', () => {
+  const nameEl = $('newGphName'), valueEl = $('newGphValue');
+  const key = cleanKey(nameEl.value);
   if (!key) { alert('Bitte einen Namen eingeben.'); return; }
-  if (state.globalPlaceholders.find(p => p.key === key)) { alert('Platzhalter existiert bereits.'); return; }
-  state.globalPlaceholders.push({ key, value });
-  nameEl.value = ''; valueEl.value = '';
+  if (/[{}]/.test(key)) { alert('Der Name darf keine geschweiften Klammern enthalten.'); return; }
+  if (gphDraft.find(p => cleanKey(p.key) === key)) { alert('Platzhalter existiert bereits.'); return; }
+  gphDraft.push({ key, value: valueEl.value.trim() });
+  nameEl.value = ''; valueEl.value = ''; nameEl.focus();
   renderSettingsPanel();
 });
-document.getElementById('settingsOverlay').addEventListener('click', (e) => { if (e.target === document.getElementById('settingsOverlay')) document.getElementById('settingsOverlay').classList.add('hidden'); });
+['newGphName', 'newGphValue'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $('addGphBtn').click(); }));
 
+// ---------- Export / Import ----------
+$('exportBtn').addEventListener('click', () => {
+  const payload = { app: 'quickreply', version: 1, exportedAt: new Date().toISOString(), ...state };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `quickreply-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+$('importReplaceBtn').addEventListener('click', () => { importMode = 'replace'; $('importFile').click(); });
+$('importMergeBtn').addEventListener('click', () => { importMode = 'merge'; $('importFile').click(); });
+$('importFile').addEventListener('change', e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    let data;
+    try { data = normalizeState(JSON.parse(reader.result)); } catch(err) { alert('Die Datei ist keine gültige JSON-Datei.'); return; }
+    if (data.snippets.length === 0 && data.categories.length === 0 && data.globalPlaceholders.length === 0) { alert('Die Datei enthält keine Textbausteine.'); return; }
+    importData(data);
+  };
+  reader.onerror = () => alert('Die Datei konnte nicht gelesen werden.');
+  reader.readAsText(file);
+});
+function importData(data) {
+  if (importMode === 'replace') {
+    if (!confirm(`Der aktuelle Bestand (${state.snippets.length} Bausteine) wird durch ${data.snippets.length} Bausteine aus der Datei ersetzt. Fortfahren?`)) return;
+    state = data;
+    save();
+    alert(`Import abgeschlossen: ${data.snippets.length} Bausteine übernommen.`);
+  } else {
+    let added = 0, skipped = 0;
+    data.categories.forEach(c => { if (!state.categories.includes(c)) state.categories.push(c); });
+    data.snippets.forEach(sn => {
+      const duplicate = state.snippets.some(x => x.id === sn.id || (x.title === sn.title && x.body === sn.body));
+      if (duplicate) { skipped++; return; }
+      state.snippets.push({ ...sn });
+      added++;
+    });
+    data.globalPlaceholders.forEach(p => { if (!state.globalPlaceholders.some(q => q.key === p.key)) state.globalPlaceholders.push({ ...p }); });
+    state = normalizeState(state);
+    save();
+    alert(`Import abgeschlossen: ${added} Bausteine übernommen, ${skipped} bereits vorhanden.`);
+  }
+  if (!state.snippets.some(s => s.id === selectedId)) { selectedId = null; mode = 'view'; }
+  if (activeCategory && !state.categories.includes(activeCategory)) activeCategory = null;
+  gphDraft = state.globalPlaceholders.map(p => ({ ...p }));
+  renderSettingsPanel();
+  render();
+}
+
+// ---------- Kategorien ----------
 function renderCatChips() {
-  const el = document.getElementById('catChips');
+  const el = $('catChips');
   const allChip = `<span class="cat-chip ${activeCategory===null?'active':''}" data-cat="">Alle</span>`;
-  const chips = state.categories.map(c => `<span class="cat-chip ${activeCategory===c?'active':''}" data-cat="${escHtml(c)}">${escHtml(c)}<span class="del" data-del="${escHtml(c)}"> ×</span></span>`).join('');
+  const chips = state.categories.map(c => `<span class="cat-chip ${activeCategory===c?'active':''}" data-cat="${escHtml(c)}">${escHtml(c)}<span class="del" data-del="${escHtml(c)}" title="Kategorie löschen"> ×</span></span>`).join('');
   el.innerHTML = allChip + chips;
   el.querySelectorAll('.cat-chip').forEach(chip => {
-    chip.addEventListener('click', (e) => {
-      if (e.target.classList.contains('del')) {
-        const cat = e.target.dataset.del;
-        if (confirm(`Kategorie "${cat}" löschen?`)) {
-          state.snippets.forEach(s => { if (s.category === cat) s.category = state.categories[0] || 'Allgemein'; });
-          state.categories = state.categories.filter(c => c !== cat);
-          if (activeCategory === cat) activeCategory = null;
-          save(); render();
-        }
-        return;
-      }
-      activeCategory = chip.dataset.cat || null; render();
+    chip.addEventListener('click', e => {
+      if (e.target.classList.contains('del')) { deleteCategory(e.target.dataset.del); return; }
+      activeCategory = chip.dataset.cat || null;
+      renderCatChips(); renderSnippetList();
     });
   });
 }
-
-function renderSnippetList() {
-  const el = document.getElementById('snippetList');
-  const list = filteredSnippets();
-  if (list.length === 0) { el.innerHTML = `<div class="empty-list">Keine Textbausteine gefunden.</div>`; return; }
-  el.innerHTML = list.map(s => `<div class="snippet-item ${s.id===selectedId?'selected':''}" data-id="${s.id}"><div class="title">${escHtml(s.title)}</div><div class="meta">${escHtml(s.category||'Allgemein')}</div></div>`).join('');
-  el.querySelectorAll('.snippet-item').forEach(item => { item.addEventListener('click', () => { selectedId = item.dataset.id; mode = 'view'; render(); }); });
+function deleteCategory(cat) {
+  const remaining = state.categories.filter(c => c !== cat);
+  const affected = state.snippets.filter(s => s.category === cat);
+  if (affected.length > 0 && remaining.length === 0) {
+    alert('Die letzte Kategorie kann nicht gelöscht werden, solange sie Textbausteine enthält.');
+    return;
+  }
+  const target = remaining[0];
+  const msg = affected.length
+    ? `Kategorie "${cat}" löschen?\n\n${affected.length} Textbaustein(e) werden nach "${target}" verschoben.`
+    : `Kategorie "${cat}" löschen?`;
+  if (!confirm(msg)) return;
+  affected.forEach(s => { s.category = target; });
+  state.categories = remaining;
+  if (activeCategory === cat) activeCategory = null;
+  save(); render();
 }
 
+// ---------- Liste ----------
+function renderSnippetList() {
+  const el = $('snippetList');
+  const list = filteredSnippets();
+  if (list.length === 0) { el.innerHTML = `<div class="empty-list">Keine Textbausteine gefunden.</div>`; return; }
+  el.innerHTML = list.map(s => `<div class="snippet-item ${s.id===selectedId?'selected':''}" data-id="${escHtml(s.id)}"><div class="title">${escHtml(s.title)}</div><div class="meta">${escHtml(s.category||'Allgemein')}</div></div>`).join('');
+  el.querySelectorAll('.snippet-item').forEach(item => {
+    item.addEventListener('click', () => { selectedId = item.dataset.id; mode = 'view'; renderSnippetList(); renderMain(); });
+  });
+}
+function moveSelection(dir) {
+  const list = filteredSnippets();
+  if (list.length === 0) return;
+  const idx = list.findIndex(s => s.id === selectedId);
+  const next = idx === -1 ? (dir > 0 ? 0 : list.length - 1) : Math.min(list.length - 1, Math.max(0, idx + dir));
+  selectedId = list[next].id; mode = 'view';
+  renderSnippetList(); renderMain();
+  const sel = $('snippetList').querySelector('.selected');
+  if (sel) sel.scrollIntoView({ block: 'nearest' });
+}
+function focusFirstField() {
+  if (!state.snippets.some(s => s.id === selectedId) || mode !== 'view') {
+    const list = filteredSnippets();
+    if (list.length === 0) return;
+    selectedId = list[0].id; mode = 'view';
+    renderSnippetList(); renderMain();
+  }
+  const inputs = [...$('mainBody').querySelectorAll('[data-ph]')];
+  const target = inputs.find(i => !i.value.trim()) || inputs[0] || $('copyBtn');
+  if (target) target.focus();
+}
+
+// ---------- Hauptbereich ----------
+const SHORTCUTS = `<div class="shortcut-hint"><kbd>Strg</kbd>+<kbd>K</kbd> Suche · <kbd>↑</kbd><kbd>↓</kbd> Baustein wählen · <kbd>Enter</kbd> zum nächsten Feld · <kbd>Strg</kbd>+<kbd>Enter</kbd> kopieren · <kbd>Esc</kbd> zurück zur Suche</div>`;
+
 function renderMain() {
-  const titleEl = document.getElementById('mainTitle');
-  const bodyEl = document.getElementById('mainBody');
-  const actionsEl = document.getElementById('headerActions');
+  currentCopy = null;
   if (mode === 'edit') { renderEditForm(); return; }
+  const titleEl = $('mainTitle'), bodyEl = $('mainBody'), actionsEl = $('headerActions');
   const snippet = state.snippets.find(s => s.id === selectedId);
   if (!snippet) {
     titleEl.textContent = 'Textbaustein'; actionsEl.innerHTML = '';
-    bodyEl.innerHTML = `<div class="empty-state"><div class="glyph">{ }</div><h3>Kein Baustein ausgewählt</h3><p>Wähle links einen Textbaustein oder lege einen neuen an.<br><br>Tipp: Globale Platzhalter (z.B. deine Signatur) einmal unter ⚙ einstellen.</p></div>`;
+    bodyEl.innerHTML = `<div class="empty-state"><div class="glyph">{ }</div><h3>Kein Baustein ausgewählt</h3><p>Wähle links einen Textbaustein oder lege einen neuen an.<br><br>Tipp: Globale Platzhalter (z.B. deine Signatur) einmal unter ⚙ einstellen. Dort kannst du deine Bausteine auch exportieren und importieren.</p>${SHORTCUTS}</div>`;
     return;
   }
   titleEl.textContent = snippet.title;
-  actionsEl.innerHTML = `<button class="secondary" id="editBtn">Bearbeiten</button><button class="danger" id="deleteBtn">Löschen</button>`;
+  actionsEl.innerHTML = `<button class="secondary" id="dupBtn">Duplizieren</button><button class="secondary" id="editBtn">Bearbeiten</button><button class="danger" id="deleteBtn">Löschen</button>`;
   const placeholders = extractPlaceholders(snippet.body);
-  const highlighted = escHtml(snippet.body).replace(/\{([^}]+)\}/g, '<mark>{$1}</mark>');
   const phRows = placeholders.map(p => {
     const globalVal = getGlobalValue(p);
-    const isPrefilled = !!globalVal;
-    return `<div class="ph-row"><span class="ph-label">{${escHtml(p)}}</span><input type="text" data-ph="${escHtml(p)}" value="${escHtml(globalVal)}" placeholder="${escHtml(p)} eingeben…" class="${isPrefilled?'prefilled':''}"> ${isPrefilled ? `<span class="prefilled-tag">global</span>` : ''}</div>`;
+    const hasSession = Object.prototype.hasOwnProperty.call(sessionValues, p);
+    const val = hasSession ? sessionValues[p] : globalVal;
+    const isGlobal = !hasSession && !!globalVal;
+    return `<div class="ph-row"><span class="ph-label">{${escHtml(p)}}</span><input type="text" data-ph="${escHtml(p)}" value="${escHtml(val)}" placeholder="${escHtml(p)} eingeben…" class="${isGlobal?'prefilled':''}">${isGlobal ? '<span class="prefilled-tag">global</span>' : ''}</div>`;
   }).join('');
-  bodyEl.innerHTML = `<div class="ticket"><div class="ticket-head"><span>${escHtml(snippet.category||'Allgemein')}</span><span>${placeholders.length} Platzhalter</span></div><div class="placeholder-inputs ${placeholders.length===0?'empty':''}">${phRows}</div><div class="ticket-output" id="ticketOutput">${highlighted}</div><div class="ticket-foot"><button class="copy-btn" id="copyBtn">📋 Kopieren</button></div></div>`;
-  const inputs = bodyEl.querySelectorAll('[data-ph]');
-  const outputEl = document.getElementById('ticketOutput');
-  function updatePreview() {
-    let text = snippet.body;
-    inputs.forEach(inp => { if (inp.value) { const re = new RegExp('\\{' + inp.dataset.ph.replace(/[.*+?^${}()|[\]\\]/g,'\\$&') + '\\}','g'); text = text.replace(re, inp.value); } });
-    outputEl.innerHTML = escHtml(text).replace(/\{([^}]+)\}/g,'<mark>{$1}</mark>');
-    outputEl.dataset.rawText = text;
+  bodyEl.innerHTML = `<div class="ticket">
+      <div class="ticket-head"><span>${escHtml(snippet.category||'Allgemein')}</span><span>${placeholders.length} Platzhalter</span></div>
+      <div class="placeholder-inputs ${placeholders.length===0?'empty':''}">${phRows}</div>
+      <div class="ticket-output" id="ticketOutput"></div>
+      <div class="ticket-foot">
+        <span class="copy-warning hidden" id="copyWarning"></span>
+        ${placeholders.length ? '<button class="secondary small" id="resetBtn" title="Alle in dieser Sitzung eingegebenen Werte löschen">Felder leeren</button>' : ''}
+        <button class="copy-btn" id="copyBtn">📋 Kopieren</button>
+      </div>
+    </div>${SHORTCUTS}`;
+
+  const inputs = [...bodyEl.querySelectorAll('[data-ph]')];
+  const outputEl = $('ticketOutput'), warnEl = $('copyWarning'), copyBtn = $('copyBtn');
+  let copyWarned = false;
+
+  function currentText() {
+    const vals = {};
+    inputs.forEach(i => { vals[i.dataset.ph] = i.value; });
+    return snippet.body.replace(/\{([^}]+)\}/g, (m, k) => vals[k] ? vals[k] : m);
   }
-  updatePreview();
-  inputs.forEach(inp => inp.addEventListener('input', updatePreview));
-  document.getElementById('copyBtn').addEventListener('click', () => {
-    navigator.clipboard.writeText(outputEl.dataset.rawText || snippet.body).then(() => {
-      const btn = document.getElementById('copyBtn');
-      btn.textContent = '✓ Kopiert'; btn.classList.add('copied');
-      setTimeout(() => { btn.textContent = '📋 Kopieren'; btn.classList.remove('copied'); }, 1500);
+  function updatePreview() { outputEl.innerHTML = escHtml(currentText()).replace(/\{([^}]+)\}/g, '<mark>{$1}</mark>'); }
+  function hideWarning() { copyWarned = false; warnEl.classList.add('hidden'); }
+  function copyCurrent() {
+    const missing = inputs.filter(i => !i.value.trim());
+    if (missing.length && !copyWarned) {
+      copyWarned = true;
+      missing.forEach(i => i.classList.add('missing'));
+      warnEl.textContent = `Nicht ausgefüllt: ${missing.map(i => '{' + i.dataset.ph + '}').join(', ')}. Nochmals kopieren, um trotzdem zu übernehmen.`;
+      warnEl.classList.remove('hidden');
+      missing[0].focus();
+      return;
+    }
+    copyToClipboard(currentText()).then(ok => {
+      if (!copyBtn.isConnected) return;
+      if (!ok) {
+        warnEl.textContent = 'Kopieren fehlgeschlagen. Bitte den Text manuell markieren und kopieren.';
+        warnEl.classList.remove('hidden');
+        return;
+      }
+      hideWarning();
+      inputs.forEach(i => i.classList.remove('missing'));
+      copyBtn.textContent = '✓ Kopiert'; copyBtn.classList.add('copied');
+      setTimeout(() => { if (copyBtn.isConnected) { copyBtn.textContent = '📋 Kopieren'; copyBtn.classList.remove('copied'); } }, 1500);
+    });
+  }
+  currentCopy = copyCurrent;
+
+  inputs.forEach((inp, i) => {
+    inp.addEventListener('input', () => {
+      sessionValues[inp.dataset.ph] = inp.value;
+      inp.classList.remove('prefilled', 'missing');
+      const tag = inp.nextElementSibling;
+      if (tag && tag.classList.contains('prefilled-tag')) tag.remove();
+      hideWarning(); updatePreview();
+    });
+    inp.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        if (i < inputs.length - 1) inputs[i + 1].focus(); else copyCurrent();
+      }
     });
   });
-  document.getElementById('editBtn').addEventListener('click', () => { mode = 'edit'; render(); });
-  document.getElementById('deleteBtn').addEventListener('click', () => {
+  updatePreview();
+  copyBtn.addEventListener('click', copyCurrent);
+  if ($('resetBtn')) $('resetBtn').addEventListener('click', () => { sessionValues = {}; renderMain(); focusFirstField(); });
+  $('dupBtn').addEventListener('click', () => {
+    const copy = { id: uid(), title: snippet.title + ' (Kopie)', category: snippet.category, body: snippet.body };
+    const idx = state.snippets.findIndex(s => s.id === snippet.id);
+    state.snippets.splice(idx + 1, 0, copy);
+    save(); selectedId = copy.id; mode = 'edit'; render();
+  });
+  $('editBtn').addEventListener('click', () => { mode = 'edit'; render(); });
+  $('deleteBtn').addEventListener('click', () => {
     if (confirm(`"${snippet.title}" wirklich löschen?`)) { state.snippets = state.snippets.filter(s => s.id !== snippet.id); save(); selectedId = null; mode = 'view'; render(); }
   });
 }
 
 function renderEditForm() {
-  const titleEl = document.getElementById('mainTitle');
-  const bodyEl = document.getElementById('mainBody');
-  const actionsEl = document.getElementById('headerActions');
-  const isNew = !state.snippets.find(s => s.id === selectedId);
-  const snippet = isNew ? { id: selectedId, title: '', category: state.categories[0]||'', body: '' } : state.snippets.find(s => s.id === selectedId);
+  const titleEl = $('mainTitle'), bodyEl = $('mainBody'), actionsEl = $('headerActions');
+  const existing = state.snippets.find(s => s.id === selectedId);
+  const isNew = !existing;
+  const snippet = existing || { id: selectedId, title: '', category: activeCategory || state.categories[0] || '', body: '' };
   titleEl.textContent = isNew ? 'Neuer Textbaustein' : 'Bearbeiten';
   actionsEl.innerHTML = '';
   const catOptions = state.categories.map(c => `<option value="${escHtml(c)}" ${c===snippet.category?'selected':''}>${escHtml(c)}</option>`).join('');
-  bodyEl.innerHTML = `<div class="row"><div class="field"><label>Titel</label><input type="text" id="fTitle" value="${escHtml(snippet.title)}" placeholder="z.B. Begrüßung – Ticket Eingang"></div><div class="field"><label>Kategorie</label><select id="fCategory">${catOptions||'<option value="">– Keine Kategorien –</option>'}</select></div></div><div class="field"><label>Text</label><textarea id="fBody" placeholder="Hallo {Name}, ...">${escHtml(snippet.body)}</textarea><div class="hint">Platzhalter in {geschweiften Klammern} werden erkannt. Globale Platzhalter (z.B. {Agentname}) werden automatisch vorausgefüllt.</div></div><div class="actions"><button class="primary" id="saveBtn">Speichern</button><button class="secondary" id="cancelBtn">Abbrechen</button></div>`;
-  document.getElementById('saveBtn').addEventListener('click', () => {
-    const title = document.getElementById('fTitle').value.trim();
-    const category = document.getElementById('fCategory').value;
-    const body = document.getElementById('fBody').value;
-    if (!title || !body) { alert('Bitte Titel und Text ausfüllen.'); return; }
-    if (isNew) { state.snippets.push({ id: selectedId, title, category, body }); }
+  bodyEl.innerHTML = `<div class="row"><div class="field"><label>Titel</label><input type="text" id="fTitle" value="${escHtml(snippet.title)}" placeholder="z.B. Begrüßung – Ticket Eingang"></div><div class="field"><label>Kategorie</label><select id="fCategory">${catOptions||'<option value="">– Keine Kategorien –</option>'}</select></div></div><div class="field"><label>Text</label><textarea id="fBody" placeholder="Hallo {Name}, ...">${escHtml(snippet.body)}</textarea><div class="hint">Platzhalter in {geschweiften Klammern} werden erkannt. Globale Platzhalter (z.B. {Agentname}) werden automatisch vorausgefüllt. <kbd>Strg</kbd>+<kbd>Enter</kbd> speichert.</div></div><div class="actions"><button class="primary" id="saveBtn">Speichern</button><button class="secondary" id="cancelBtn">Abbrechen</button></div>`;
+  $('saveBtn').addEventListener('click', () => {
+    const title = $('fTitle').value.trim();
+    const category = $('fCategory').value;
+    const body = $('fBody').value;
+    if (!title || !body.trim()) { alert('Bitte Titel und Text ausfüllen.'); return; }
+    if (isNew) state.snippets.push({ id: selectedId, title, category, body });
     else { const idx = state.snippets.findIndex(s => s.id === selectedId); state.snippets[idx] = { ...state.snippets[idx], title, category, body }; }
     save(); mode = 'view'; render();
   });
-  document.getElementById('cancelBtn').addEventListener('click', () => { if (isNew) selectedId = null; mode = 'view'; render(); });
+  $('cancelBtn').addEventListener('click', () => { if (isNew) selectedId = null; mode = 'view'; render(); });
+  const titleInput = $('fTitle');
+  titleInput.focus();
+  if (!isNew) titleInput.select();
 }
 
 function render() { renderCatChips(); renderSnippetList(); renderMain(); }
 
+// ---------- Initialisierung & Ereignisse ----------
 load(); save();
 
-document.getElementById('addCatBtn').addEventListener('click', () => {
-  const input = document.getElementById('newCatInput');
+$('addCatBtn').addEventListener('click', () => {
+  const input = $('newCatInput');
   const name = input.value.trim();
   if (!name) return;
   if (state.categories.includes(name)) { alert('Kategorie existiert bereits.'); return; }
   state.categories.push(name); input.value = ''; save(); render();
 });
-document.getElementById('newCatInput').addEventListener('keydown', e => { if (e.key==='Enter') document.getElementById('addCatBtn').click(); });
-document.getElementById('searchInput').addEventListener('input', e => { searchTerm = e.target.value; render(); });
-document.getElementById('newSnippetBtn').addEventListener('click', () => {
+$('newCatInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('addCatBtn').click(); });
+searchInput.addEventListener('input', e => { searchTerm = e.target.value; renderSnippetList(); });
+$('newSnippetBtn').addEventListener('click', () => {
   if (state.categories.length === 0) { alert('Bitte zuerst eine Kategorie anlegen.'); return; }
   selectedId = uid(); mode = 'edit'; render();
+});
+
+document.addEventListener('keydown', e => {
+  const overlayOpen = !overlay.classList.contains('hidden');
+  const mod = e.ctrlKey || e.metaKey;
+  if (e.key === 'Escape') {
+    if (overlayOpen) { e.preventDefault(); closeSettings(); return; }
+    if (mode === 'edit') return;
+    searchInput.focus(); searchInput.select();
+    return;
+  }
+  if (overlayOpen) return;
+  if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); searchInput.focus(); searchInput.select(); return; }
+  if (mod && e.key === 'Enter') {
+    e.preventDefault();
+    if (mode === 'edit') { const b = $('saveBtn'); if (b) b.click(); }
+    else if (currentCopy) currentCopy();
+    return;
+  }
+  const t = e.target;
+  const inField = t.matches && t.matches('input, textarea, select');
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && mode === 'view' && (t === searchInput || !inField)) {
+    e.preventDefault(); moveSelection(e.key === 'ArrowDown' ? 1 : -1); return;
+  }
+  if (e.key === 'Enter' && t === searchInput) { e.preventDefault(); focusFirstField(); }
 });
 
 render();
